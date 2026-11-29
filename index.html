@@ -1043,6 +1043,16 @@ function paintParcours(){
         '<input class="txt" id="gStimp" type="number" inputmode="decimal" step="0.5" placeholder="ex. 9,5" '+
           'value="'+((S.round.green&&S.round.green.stimp)||"")+'" style="margin-bottom:14px">'+
         '<p class="label" style="margin-bottom:6px">Qualité</p><div class="chips" id="gQual"></div></div>'+
+        '<div class="card"><p class="label">Position GPS</p>'+
+        '<div class="rowscroll" id="gpsRow"></div>'+
+        '<p class="muted" id="gpsOut" style="margin-top:10px"></p>'+
+        '<p class="muted" style="margin-top:10px">Un relevé à chaque coup long, pas un suivi continu. '+
+        'Il servira à calculer la direction du coup, donc le vent, et la distance réellement parcourue par club. '+
+        'Les putts n’en ont pas : la précision du GPS ne veut rien dire à l’échelle d’un putt. '+
+        'Mesurer une distance est autorisé en compétition — c’est la pente qui ne l’est pas.</p>'+
+        '<p class="label" style="margin-top:16px">Parcours dans OpenStreetMap</p>'+
+        '<button class="btn small" id="osmGo">Chercher les trous autour de moi</button>'+
+        '<p class="muted" id="osmOut" style="margin-top:10px">Base libre et gratuite. Un test, rien n’est importé.</p></div>'+
         '<div class="card"><p class="label">Mon sac — clubs proposés à la saisie</p>'+
         '<div class="chips" id="bag"></div>'+
         '<p class="muted" style="margin-top:10px">Le driver est pré-sélectionné au départ des par 4 et par 5.</p></div>';
@@ -1139,6 +1149,25 @@ function paintParcours(){
   });
   if(!S.round.green) S.round.green={stimp:"",qual:null};
   $("gStimp").onchange=function(){ S.round.green.stimp=this.value; save(); };
+  var gr=$("gpsRow");
+  if(gr){
+    [["on","Activé"],["off","Désactivé"]].forEach(function(x){
+      var b=document.createElement("button");
+      b.className="chip"+((x[0]==="on")===!!S.gps?" sel":"");
+      b.textContent=x[1];
+      b.onclick=function(){
+        S.gps=(x[0]==="on"); save(); paintParcours();
+        if(S.gps) gpsDemande();          // le premier appel déclenche la demande d'autorisation iOS
+      };
+      gr.appendChild(b);
+    });
+    var bn=document.createElement("button");
+    bn.className="chip"; bn.id="gpsNow"; bn.textContent="Relever maintenant";
+    bn.onclick=function(){ gpsDemande(); };
+    gr.appendChild(bn);
+    gpsPaint();
+  }
+  if($("osmGo")) $("osmGo").onclick=osmTest;
   var gq=$("gQual");
   QUALS.forEach(function(q){
     var b=document.createElement("button");
@@ -1368,6 +1397,7 @@ function formLong(ins,num,autoTee){
       intent:(needIntent()?st.intent:null)},ins); };
     if($("ca")) $("ca").onclick=function(){ draft=null; formOpen=false; paintEntry(); paintHoleBar(); };
   }
+  gpsDemande();          // le relevé a le temps d'arriver avant l'enregistrement
   /* le départ s'ouvre tout seul : la barre du bas reste celle du trou */
   if(!autoTee){ formOpen=true; $("shotList").innerHTML=""; }
   paintHoleBar();
@@ -1515,8 +1545,86 @@ function formPutt(ins,prefill){
   formOpen=true; $("shotList").innerHTML=""; paintHoleBar();
   renderDist(); e.scrollIntoView({behavior:"smooth",block:"start"});
 }
+/* ---------- POSITION GPS ---------- */
+/* Un relevé ponctuel à chaque coup long, jamais un suivi continu : c'est ce qui
+   rend la batterie tenable sur quatre heures et demie. Les putts n'en ont pas,
+   et c'est volontaire : 5 m de précision contre un putt de 1,5 m ne dit rien. */
+var gps={last:null,err:null,busy:false};
+function gpsActif(){ return !!S.gps && !!navigator.geolocation; }
+function gpsDemande(cb){
+  if(!gpsActif()){ if(cb) cb(null); return; }
+  if(gps.busy){ if(cb) cb(null); return; }
+  gps.busy=true; gpsPaint();
+  navigator.geolocation.getCurrentPosition(function(p){
+    gps.busy=false; gps.err=null;
+    gps.last={la:+p.coords.latitude.toFixed(6), lo:+p.coords.longitude.toFixed(6),
+              ac:Math.round((p.coords.accuracy||0)*10)/10, t:Date.now()};
+    gpsPaint(); if(cb) cb(gps.last);
+  },function(e){
+    gps.busy=false;
+    gps.err=(e&&e.code===1)?"accès refusé":(e&&e.code===3)?"délai dépassé":"position indisponible";
+    gpsPaint(); if(cb) cb(null);
+  },{enableHighAccuracy:true,timeout:9000,maximumAge:20000});
+}
+/* un relevé vieux de plus de deux minutes ne décrit plus où est la balle */
+function gpsPourCoup(){
+  var p=gps.last; if(!p) return null;
+  var age=Math.round((Date.now()-p.t)/1000);
+  if(age>120) return null;
+  return {la:p.la,lo:p.lo,ac:p.ac,age:age};
+}
+function gpsTexte(){
+  if(!S.gps) return "Désactivé — aucune position n’est relevée ni stockée.";
+  if(!navigator.geolocation) return "Ce navigateur n’expose pas la géolocalisation.";
+  if(gps.busy) return "Recherche de la position…";
+  if(gps.err) return "Dernière tentative : "+gps.err+".";
+  var p=gps.last; if(!p) return "Aucun relevé encore. Touche « Relever maintenant ».";
+  var age=Math.round((Date.now()-p.t)/1000);
+  return "Précision "+fmt(p.ac)+" m · relevé il y a "+(age<60?age+" s":Math.round(age/60)+" min")+
+    (p.ac>15?" — trop imprécis pour servir, attends le ciel dégagé.":"");
+}
+function gpsPaint(){
+  var el=$("gpsOut"); if(el) el.textContent=gpsTexte();
+  var b=$("gpsNow"); if(b) b.disabled=!!gps.busy;
+}
+/* ---------- OPENSTREETMAP : le parcours est-il cartographié ? ---------- */
+/* golf=hole est une ligne du départ au green : premier nœud le départ, dernier
+   le milieu du green. C'est exactement l'axe du trou, donc le cap, et les tags
+   par et dist:<couleur> donnent la carte de score. */
+function osmTest(){
+  var out=$("osmOut"); if(!out) return;
+  var p=gps.last;
+  if(!p){ out.textContent="Il faut d’abord un relevé GPS : touche « Relever maintenant ». Le test cherche les trous cartographiés autour de ta position."; return; }
+  out.textContent="Interrogation d’OpenStreetMap…";
+  var q='[out:json][timeout:25];way(around:2500,'+p.la+','+p.lo+')["golf"="hole"];out tags center;';
+  fetch("https://overpass-api.de/api/interpreter",{method:"POST",body:"data="+encodeURIComponent(q)})
+    .then(function(r){ if(!r.ok) throw new Error("HTTP "+r.status); return r.json(); })
+    .then(function(d){
+      var els=(d.elements||[]).filter(function(e){return e.tags;});
+      if(!els.length){ out.textContent="Aucun trou cartographié dans un rayon de 2,5 km. Les parcours de ton côté ne sont pas encore dans OpenStreetMap — l’import ne servirait à rien ici."; return; }
+      var noms={}, avecPar=0, avecDist=0, refs=[];
+      els.forEach(function(e){
+        var t=e.tags;
+        var n=t["golf:course:name"]||t.name||"sans nom";
+        noms[n]=(noms[n]||0)+1;
+        if(t.par||t["par:white"]||t["par:blanc"]) avecPar++;
+        if(Object.keys(t).some(function(k){return k.indexOf("dist")===0;})) avecDist++;
+        if(t.ref) refs.push(t.ref);
+      });
+      var pl=function(n){ return n<2?" trou":" trous"; };
+      out.innerHTML="<b>"+els.length+pl(els.length)+" trouvé"+(els.length<2?"":"s")+"</b> dans 2,5 km.<br>"+
+        Object.keys(noms).map(function(n){return n+" : "+noms[n]+pl(noms[n]);}).join("<br>")+
+        "<br>Par renseigné sur "+avecPar+", distances sur "+avecDist+
+        ", numéro de trou sur "+refs.length+"."+
+        "<br>L’axe départ → green est disponible pour les "+els.length+", c’est lui qui donnera le vent et le cap.";
+    })
+    .catch(function(e){
+      out.textContent="OpenStreetMap injoignable ("+(e&&e.message||"erreur réseau")+"). Il faut du réseau pour ce test ; le reste de l’app n’en a pas besoin.";
+    });
+}
 function addShot(s,ins){
   var h=hole(cur), at=(ins!=null)?ins:h.shots.length;
+  if(s.type==="long"){ var pos=gpsPourCoup(); if(pos) s.pos=pos; }
   h.shots.splice(at,0,s);
   if(ins!=null) h.done=false;
   draft=null; formOpen=false; save();
