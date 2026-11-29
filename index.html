@@ -103,7 +103,9 @@
   .aimbox.flat b{color:var(--ink);font-size:1.15em}
   .aimbox.warn{background:var(--todobg);border-color:var(--todo)}
   .aimbox.warn b{color:var(--todo);font-size:1.15em}
-  .ventbox{display:flex;gap:12px;align-items:center;margin:4px 0 10px}
+  .ventbox{display:flex;gap:12px;align-items:center;margin:4px 0 10px;cursor:pointer;
+    border:2px solid transparent;border-radius:14px;padding:4px;-webkit-tap-highlight-color:transparent}
+  .ventbox:active{border-color:var(--line);background:#f4f6f8}
   .ventbox>div{flex:1 1 0;min-width:0}
   .ventbox b{display:block;font-size:.95em;line-height:1.2}
   .ventbox span{display:block;color:var(--ink2);font-size:.72em;line-height:1.25;margin-top:2px}
@@ -1427,16 +1429,23 @@ function formLong(ins,num,autoTee){
       b.className="chip"+(st.vent===x?" sel":""); b.textContent=x;
       b.onclick=function(){ sync(); st.vent=(st.vent===x?null:x); ventRepris=null; calcule=false; render(); }; vw.appendChild(b);
     });
-    if($("vboxGo")) $("vboxGo").onclick=function(){
-      sync();                          // la distance deja tapee est relue avant tout re-rendu
-      this.disabled=true;
-      meteoCherche(function(){
-        /* rien n'a encore été touché : on pré-remplit comme à l'ouverture */
-        var c=ventRelatif(holeCap(cur));
-        if(c && st.vent==null && st.ventLat==null){ st.vent=c.vent; st.ventLat=c.lat; calcule=true; }
-        render();                      // st est conservé : la distance tapée ne bouge pas
-      },"vboxMsg");
-    };
+    var vb=$("vbox");
+    if(vb){
+      var releve=function(){
+        sync();                        // la distance déjà tapée est relue avant de reconstruire
+        meteoCherche(function(){
+          /* on ne remplace que ce que l'app avait calculé : un choix fait à la
+             main reste le tien, même après un nouveau relevé */
+          var c=ventRelatif(holeCap(cur));
+          if(c && (calcule || (st.vent==null && st.ventLat==null))){
+            st.vent=c.vent; st.ventLat=c.lat; calcule=true;
+          }
+          render();                    // st est conservé : la distance tapée ne bouge pas
+        },"vboxMsg");
+      };
+      vb.onclick=releve;
+      vb.onkeydown=function(e){ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); releve(); } };
+    }
     var lw=$("cvlat");
     if(lw) WINDS_LAT.forEach(function(x){
       var b=document.createElement("button");
@@ -1714,10 +1723,10 @@ function ventRelatif(capTrou){
    dans le dos. Le N indique le nord réel pour se repérer sur le terrain. */
 function boussole(){
   var m=S.round&&S.round.meteo;
-  if(!m) return '<div class="ventbox" id="vbox">'+
+  if(!m) return '<div class="ventbox" id="vbox" role="button" tabindex="0">'+
     '<div><b>Vent non relevé</b><span class="muted" id="vboxMsg">La boussole et le pré-remplissage '+
     'contre / travers s’affichent une fois le vent connu.</span>'+
-    '<button class="btn small" id="vboxGo" style="margin-top:8px">Relever le vent</button></div></div>';
+    '<span class="muted"><u>Touche ici pour relever le vent</u></span></div></div>';
   var cap=holeCap(cur);
   var th = cap!=null ? (((m.deg+180)-cap)%360+360)%360 : ((m.deg+180)%360);
   var nord = cap!=null ? ((-cap)%360+360)%360 : 0;
@@ -1748,10 +1757,14 @@ function boussole(){
     dit=(v.vent==="Nul"?"":v.vent)+(v.vent!=="Nul"&&v.lat!=="Nul"?", ":"")+
         (v.lat==="G→D"?"pousse à droite":v.lat==="D→G"?"pousse à gauche":"")||"Vent de côté nul";
   }
-  return '<div class="ventbox">'+svg+'<div><b>'+rose(m.deg)+' · '+m.kmh+' km/h</b>'+
+  var age=Math.round((Date.now()-m.t)/60000);
+  return '<div class="ventbox" id="vbox" role="button" tabindex="0">'+svg+
+    '<div><b>'+rose(m.deg)+' · '+m.kmh+' km/h</b>'+
     '<span class="muted">'+dit+'</span>'+
-    '<span class="muted">'+(cap!=null?"flèche = où va le vent, haut du cadran = le trou"
-                                      :"parcours sans axe : importe-le d’OpenStreetMap")+'</span></div></div>';
+    '<span class="muted" id="vboxMsg">'+(cap!=null?"flèche = où va le vent"
+                                      :"parcours sans axe : importe-le d’OpenStreetMap")+
+    ' · relevé il y a '+(age<1?"moins d’une minute":age+" min")+
+    '<br><u>touche pour relever à nouveau</u></span></div></div>';
 }
 function holeCap(i){
   var c=course();
