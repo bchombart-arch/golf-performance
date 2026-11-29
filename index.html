@@ -2848,6 +2848,55 @@ function sgTrendTable(rounds,roundScore){
 }
 
 /* ---- rapport par club : ce que chaque club rapporte et comment il rate ---- */
+/* Distance RÉELLEMENT parcourue, mesurée entre deux relevés GPS consécutifs.
+   Différent de la carte du bilan de tour, qui fait « distance au drapeau avant
+   moins après » : celle-là ignore l'écart latéral et compte comme perdu un coup
+   qui part de travers. Ici c'est le trajet de la balle.
+   Un coup qui finit sur le green n'a pas de second point — le putt qui suit n'a
+   pas de relevé, volontairement — donc les attaques de green n'y figurent pas. */
+function mediane(a){
+  var b=a.slice().sort(function(x,y){ return x-y; }), n=b.length;
+  return n%2 ? b[(n-1)/2] : Math.round((b[n/2-1]+b[n/2])/2);
+}
+function distClub(rounds){
+  var par={};
+  rounds.forEach(function(r){
+    r.holes.forEach(function(h){
+      h.shots.forEach(function(sh,i){
+        if(sh.type!=="long"||!sh.club||!sh.pos||sh.pos.ac>15) return;
+        var j=i+1; while(h.shots[j]&&h.shots[j].type==="penalty") j++;
+        var nx=h.shots[j];
+        if(!nx||nx.type!=="long"||!nx.pos||nx.pos.ac>15) return;
+        var d=hav({lat:sh.pos.la,lon:sh.pos.lo},{lat:nx.pos.la,lon:nx.pos.lo});
+        if(d<20||d>400) return;                 // relevé aberrant : on l'écarte
+        (par[sh.club]||(par[sh.club]=[])).push(Math.round(d));
+      });
+    });
+  });
+  return par;
+}
+function distClubHTML(rounds){
+  var par=distClub(rounds);
+  var clubs=Object.keys(par).sort(function(a,b){ return ALLCLUBS.indexOf(a)-ALLCLUBS.indexOf(b); });
+  if(!clubs.length) return '<div class="card"><p class="label">Distance réelle par club</p>'+
+    '<p class="muted">Rien encore. Il faut deux coups longs de suite sur le même trou, '+
+    'tous les deux avec un relevé GPS — donc la position activée dans l’écran Parcours. '+
+    'Les attaques de green n’y figureront jamais : le putt qui suit n’a pas de relevé.</p></div>';
+  var rows=clubs.map(function(cl){
+    var a=par[cl], m=mediane(a);
+    return '<tr><td><b>'+cl+'</b></td><td>'+a.length+'</td>'+
+      '<td>'+(a.length>=3?m+" m":"—")+'</td>'+
+      '<td class="muted">'+Math.min.apply(null,a)+"–"+Math.max.apply(null,a)+' m</td></tr>';
+  }).join("");
+  var maigre=clubs.filter(function(cl){ return par[cl].length<3; }).length;
+  return '<div class="card"><p class="label">Distance réelle par club</p>'+
+    '<table class="sum"><thead><tr><th>Club</th><th>Coups</th><th>Médiane</th><th>Min–max</th></tr></thead>'+
+    '<tbody>'+rows+'</tbody></table>'+
+    '<p class="muted" style="margin-top:10px">Mesurée entre deux relevés GPS : c’est le trajet réel de la balle, '+
+    'écart latéral compris. La médiane est donnée à partir de trois coups — un coup gratté ne doit pas tirer la moyenne. '+
+    (maigre?'Encore trop peu de coups sur '+maigre+(maigre<2?' club':' clubs')+'. ':'')+
+    'Les attaques de green sont absentes : le putt qui suit n’a pas de relevé, et c’est voulu.</p></div>';
+}
 function clubStats(rounds){
   var par={}, lat={};
   rounds.forEach(function(r){
@@ -2905,7 +2954,7 @@ function clubStats(rounds){
     return '<tr><td><b>'+cl+'</b></td><td colspan="4">'+WINDS.filter(function(w){return o.vent[w];})
       .map(function(w){return w.toLowerCase()+" : "+sgFmt(o.vent[w].v)+" ("+o.vent[w].n+")";}).join(" · ")+'</td></tr>';
   }).join("");
-  return latHTML(lat)+'<div class="card"><p class="label">Jeu long par club</p>'+
+  return latHTML(lat)+distClubHTML(rounds)+'<div class="card"><p class="label">Jeu long par club</p>'+
     '<table class="sum"><thead><tr><th>Club</th><th>Coups</th><th>SG</th><th>Cible</th><th>Ratés</th></tr></thead>'+
     '<tbody>'+rows+'</tbody></table>'+
     (ventLignes?'<p class="label" style="margin-top:12px">Selon le vent</p><table class="sum"><tbody>'+ventLignes+'</tbody></table>':
