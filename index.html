@@ -1041,6 +1041,7 @@ function paintParcours(){
           '<button class="btn small" id="cNew">Créer un parcours</button>'+
           '<button class="btn small" id="osmGo">Chercher un parcours</button>'+
         '</div>'+
+        '<button class="btn small" id="cRen" style="margin-top:10px">Renommer « '+c.name+' »</button>'+
         '<p class="muted" id="osmOut" style="margin-top:10px">OpenStreetMap est une base libre et gratuite. '+
         'L’app liste les parcours dans 30 km autour de toi — donc depuis chez toi aussi — puis importe '+
         'les par, les distances et l’axe de chaque trou de celui que tu choisis.</p></div>'+
@@ -1102,6 +1103,21 @@ function paintParcours(){
       });
   };
 
+  $("cRen").onclick=function(){
+    var co=course();
+    sheet('<h3>Renommer le parcours</h3><input class="txt" id="rName" value="'+
+      co.name.replace(/"/g,"&quot;")+'">'+
+      '<button class="btn primary" id="rOk">Enregistrer</button>'+
+      '<button class="btn ghost" id="rNo">Annuler</button>',
+      function(){
+        $("rNo").onclick=closeSheet;
+        $("rOk").onclick=function(){
+          var nm=$("rName").value.trim();
+          if(!nm){ closeSheet(); return; }
+          co.name=nm; save(); closeSheet(); paintParcours();
+        };
+      });
+  };
   var tl=$("tlist");
   c.tees.forEach(function(t){
     var b=document.createElement("button");
@@ -1780,12 +1796,46 @@ function osmTrou(el){
           ligne:g.map(function(n){ return [+n.lat.toFixed(5), +n.lon.toFixed(5)]; }),
           parcours:t["golf:course:name"]||t["golf:course"]||null};
 }
+/* Bondues : 36 trous numérotés 1 à 18 deux fois, sans nom de parcours sur les
+   lignes. On sépare les boucles par le routage — sur un parcours, le green du
+   trou N est tout près du départ du N+1, alors que l'autre boucle est ailleurs. */
+function osmBoucles(ts){
+  var parRef={}, k=0;
+  ts.forEach(function(t){ if(t.ref&&t.ligne&&t.ligne.length>1) (parRef[t.ref]||(parRef[t.ref]=[])).push(t); });
+  var refs=Object.keys(parRef).map(Number).sort(function(a,b){ return a-b; });
+  refs.forEach(function(r){ if(parRef[r].length>k) k=parRef[r].length; });
+  if(k<2||refs.length<2) return null;                 // une seule boucle : rien à séparer
+  var depart=function(t){ return {lat:t.ligne[0][0], lon:t.ligne[0][1]}; };
+  var green =function(t){ var n=t.ligne[t.ligne.length-1]; return {lat:n[0], lon:n[1]}; };
+  var chaines=parRef[refs[0]].map(function(t){ return [t]; });
+  refs.slice(1).forEach(function(r){
+    var cands=parRef[r], paires=[];
+    chaines.forEach(function(ch,ci){
+      var g=green(ch[ch.length-1]);
+      cands.forEach(function(t,ti){ paires.push({ci:ci,ti:ti,d:hav(g,depart(t))}); });
+    });
+    paires.sort(function(a,b){ return a.d-b.d; });
+    var pc={}, pt={};
+    paires.forEach(function(x){
+      if(pc[x.ci]||pt[x.ti]) return;
+      pc[x.ci]=1; pt[x.ti]=1; chaines[x.ci].push(cands[x.ti]);
+    });
+  });
+  return chaines.filter(function(ch){ return ch.length>1; });
+}
 function osmGroupes(els){
   var g={};
   els.forEach(function(el){
     var tr=osmTrou(el); if(!tr) return;
     var nom=tr.parcours||"Parcours sans nom";
     (g[nom]||(g[nom]=[])).push(tr);
+  });
+  Object.keys(g).forEach(function(k){
+    var b=osmBoucles(g[k]);
+    if(!b||b.length<2) return;                        // rien à séparer dans ce groupe
+    var base=(k==="Parcours sans nom")?"Parcours":k;
+    delete g[k];
+    b.forEach(function(ch,i){ g[base+" "+(i+1)]=ch; });
   });
   Object.keys(g).forEach(function(k){
     g[k].sort(function(a,b){ return (a.ref||99)-(b.ref||99); });
@@ -1933,10 +1983,17 @@ function osmImporte(nom){
   toast(nom+" importé ✓");
   paintParcours();
   var o=$("osmOut");
-  if(o) o.innerHTML="<b>"+nom+" importé.</b> Il est sélectionné comme parcours du tour."+
-    (manque.length?"<br>Trous absents d’OpenStreetMap : "+manque.join(", ")+".":"")+
-    (sans?"<br>"+sans+(sans<2?" par":" pars")+" non renseigné"+(sans<2?"":"s")+" — à compléter dans « Les 18 trous ».":"")+
-    "<br>Vérifie les distances contre ta carte de score avant de jouer : OpenStreetMap n’est pas une source officielle.";
+  if(o){
+    /* un 36 trous donne deux boucles : on laisse la liste en place pour
+       importer la seconde sans tout relancer */
+    osmRendu(o);
+    o.insertAdjacentHTML("afterbegin",
+      '<p style="margin:0 0 10px"><b>'+nom+' importé.</b> Il est sélectionné comme parcours du tour.'+
+      (manque.length?"<br>Trous absents d’OpenStreetMap : "+manque.join(", ")+".":"")+
+      (sans?"<br>"+sans+(sans<2?" par":" pars")+" non renseigné"+(sans<2?"":"s")+" — à compléter dans « Les 18 trous ».":"")+
+      "<br>Vérifie les distances contre ta carte de score avant de jouer : OpenStreetMap n’est pas une source officielle."+
+      '</p>');
+  }
 }
 function addShot(s,ins){
   var h=hole(cur), at=(ins!=null)?ins:h.shots.length;
