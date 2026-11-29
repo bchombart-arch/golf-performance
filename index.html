@@ -102,6 +102,12 @@
   .aimbox.flat b{color:var(--ink);font-size:1.15em}
   .aimbox.warn{background:var(--todobg);border-color:var(--todo)}
   .aimbox.warn b{color:var(--todo);font-size:1.15em}
+  .leak-top{margin-top:12px;padding:12px 14px;border-radius:14px;background:var(--todobg);
+    border:2px solid var(--todo)}
+  .leak-top p{margin:0 0 6px}
+  .leak-top p:last-child{margin-bottom:0}
+  .sg-neg{color:var(--red);font-weight:800;text-align:right}
+  .sg-pos{color:var(--ok);font-weight:800;text-align:right}
   .xscroll{overflow-x:auto;touch-action:pan-x;overscroll-behavior-x:contain;scrollbar-width:none;
     -webkit-mask-image:linear-gradient(90deg,#000 0,#000 95%,transparent 100%);
             mask-image:linear-gradient(90deg,#000 0,#000 95%,transparent 100%)}
@@ -1940,6 +1946,169 @@ function skillStats(from,to){
   return html||'<div class="card"><p class="label">Compétences</p><p class="muted">Aucune séance de ligne, de lecture ou de dosage sur cette période.</p></div>';
 }
 
+/* ---------- CLASSEMENT DES FUITES ---------- */
+/* Un seul parcours des tours : chaque coup ressort avec sa valeur en coups gagnés
+   et sa catégorie. Le classement et tous les détails se lisent ensuite là-dedans. */
+function shotSG(rounds){
+  var out=[];
+  rounds.forEach(function(round){
+    var pars=course(round).pars;
+    round.holes.forEach(function(h,hi){
+      if(!h.done||!holeComplete(h)) return;
+      var p=pars[hi]||0;
+      h.shots.forEach(function(sh,i){
+        if(sh.type==="penalty"){ out.push({cat:"Pénalités",v:-1,type:"penalty",hole:h.n,date:round.date}); return; }
+        var e0=sh.type==="putt"?ePutt(sh.dist):eLong(sh.dist,sh.lie);
+        if(e0==null) return;
+        var j=i+1; while(h.shots[j]&&h.shots[j].type==="penalty") j++;
+        var nx=h.shots[j], e1=0;
+        if(nx){ e1=nx.type==="putt"?ePutt(nx.dist):eLong(nx.dist,nx.lie); if(e1==null) return; }
+        var cat = sh.type==="putt" ? "Putting"
+                : (sh.lie==="Départ"&&p>3) ? "Départ"
+                : (sh.dist<30 ? "Petit jeu" : "Approches");
+        out.push({cat:cat,v:e0-e1-1,type:sh.type,dist:sh.dist,lie:sh.lie,club:sh.club,
+                  vent:sh.vent,land:sh.land,to:sh.to,res:sh.res,read:sh.read,
+                  exec:sh.exec||[],hole:h.n,date:round.date});
+      });
+    });
+  });
+  return out;
+}
+var LEAK_CATS=["Départ","Approches","Petit jeu","Putting","Pénalités"];
+function sgTxt(v){                       // signed() est fait pour des entiers de score
+  var r=Math.round(v*100)/100;
+  return (r>0?"+":r<0?"−":"")+fmt(Math.abs(r));
+}
+function leakRank(shots,tours){
+  var agg={};
+  shots.forEach(function(x){
+    var o=agg[x.cat]||(agg[x.cat]={n:0,v:0});
+    o.n++; o.v+=x.v;
+  });
+  return LEAK_CATS.filter(function(c){return agg[c];}).map(function(c){
+    return {cat:c,n:agg[c].n,v:agg[c].v,parTour:agg[c].v/Math.max(1,tours)};
+  }).sort(function(a,b){ return a.v-b.v; });        // le plus négatif en premier
+}
+/* le plus souvent cité, parmi des étiquettes libres */
+function topLabel(list){
+  var c={},best=null;
+  list.forEach(function(k){ if(k){ c[k]=(c[k]||0)+1; if(!best||c[k]>c[best]) best=k; } });
+  return best?{nom:best,n:c[best]}:null;
+}
+var LEAK_BANDS=[[0,1,"moins de 1 m"],[1,2,"1 à 2 m"],[2,3,"2 à 3 m"],
+                [3,5,"3 à 5 m"],[5,8,"5 à 8 m"],[8,1e9,"plus de 8 m"]];
+var LEAK_LONG=[[0,30,"moins de 30 m"],[30,60,"30 à 60 m"],[60,100,"60 à 100 m"],
+               [100,140,"100 à 140 m"],[140,180,"140 à 180 m"],[180,1e9,"plus de 180 m"]];
+function worstBand(list,bands){
+  var res=bands.map(function(b){
+    var items=list.filter(function(x){return x.dist>=b[0]&&x.dist<b[1];});
+    return {nom:b[2],n:items.length,v:items.reduce(function(a,x){return a+x.v;},0),
+            in:items.filter(function(x){return x.res==="IN";}).length};
+  }).filter(function(b){return b.n;});
+  res.sort(function(a,b){ return a.v-b.v; });
+  return res[0]||null;
+}
+/* où part la catégorie la plus coûteuse, un cran plus bas */
+function leakDetail(cat,shots){
+  var mine=shots.filter(function(x){return x.cat===cat;});
+  if(!mine.length) return "";
+  if(cat==="Pénalités")
+    return mine.length+(mine.length<2?" pénalité":" pénalités")+" sur la période : c’est le seul secteur où le gain est immédiat.";
+  if(cat==="Putting"){
+    var b=worstBand(mine,LEAK_BANDS); if(!b) return "";
+    var t="C’est <b>"+b.nom+"</b> que ça part : "+b.in+" rentré"+(b.in<2?"":"s")+
+          " sur "+b.n+", pour "+sgTxt(b.v)+" coups.";
+    /* on cherche la cause dans cette bande ; si elle est trop peu renseignée, on élargit en le disant */
+    var dans=mine.filter(function(x){ return LEAK_BANDS.some(function(bd){
+      return bd[2]===b.nom && x.dist>=bd[0] && x.dist<bd[1]; }); });
+    var etiq=function(l){ return l.reduce(function(a,x){return a+(x.exec||[]).length+((x.read&&x.read!=="Lue droite")?1:0);},0); };
+    var large=etiq(dans)<4, src=large?mine:dans;
+    var ex=topLabel(src.reduce(function(a,x){return a.concat(x.exec||[]);},[]));
+    var rd=topLabel(src.map(function(x){return x.read;}).filter(function(r){return r&&r!=="Lue droite";}));
+    if(ex||rd){
+      t+=large?" Sur l’ensemble des putts du tour :":" Dans cette bande :";
+      if(ex) t+=" exécution la plus souvent notée <b>"+ex.nom+"</b> ("+ex.n+"×)";
+      if(ex&&rd) t+=",";
+      if(rd) t+=" erreur de lecture la plus fréquente <b>"+rd.nom+"</b> ("+rd.n+"×)";
+      t+=".";
+    } else {
+      t+=" Le détail des putts n’est pas renseigné : sans lui, impossible de dire si c’est la ligne, la frappe ou la vitesse.";
+    }
+    /* un biais sur tous les putts vaut mieux qu'une cause tirée de trois occurrences */
+    if(!large){
+      var exT=topLabel(mine.reduce(function(a,x){return a.concat(x.exec||[]);},[]));
+      var rdT=topLabel(mine.map(function(x){return x.read;}).filter(function(r){return r&&r!=="Lue droite";}));
+      var biais=[];
+      if(exT&&exT.n>=3&&(!ex||exT.nom!==ex.nom||exT.n>ex.n)) biais.push("<b>"+exT.nom+"</b> ("+exT.n+"×)");
+      if(rdT&&rdT.n>=3&&(!rd||rdT.nom!==rd.nom||rdT.n>rd.n)) biais.push("<b>"+rdT.nom+"</b> ("+rdT.n+"×)");
+      if(biais.length) t+=" Sur tous les putts, le biais qui revient : "+biais.join(" et ")+".";
+    }
+    return t;
+  }
+  /* jeu long : la bande de distance, puis le club et le sens du raté */
+  var b2=worstBand(mine,cat==="Petit jeu"?LEAK_BANDS:LEAK_LONG);
+  var t2=b2?"C’est <b>"+b2.nom+"</b> que ça part : "+b2.n+" coup"+(b2.n<2?"":"s")+
+        ", pour "+sgTxt(b2.v)+" coups.":"";
+  var src=b2?mine.filter(function(x){return x.dist>=0;}):mine;
+  var cl={},pire=null;
+  src.forEach(function(x){ if(!x.club) return; var o=cl[x.club]||(cl[x.club]={n:0,v:0});
+    o.n++; o.v+=x.v; if(!pire||o.v<cl[pire].v) pire=x.club; });
+  if(pire&&cl[pire].n>=2) t2+=" Club le plus coûteux : <b>"+pire+"</b> ("+cl[pire].n+" coups, "+
+    sgTxt(cl[pire].v)+").";
+  var sens=topLabel(src.map(function(x){
+    if(x.land==="GREEN"||x.to==="Green") return null;
+    if(!x.land) return x.to||null;
+    return (x.land.charAt(0)==="L"?"trop long":"trop court")+
+           (x.land.charAt(1)==="G"?" à gauche":x.land.charAt(1)==="D"?" à droite":"");
+  }));
+  if(sens) t2+=" Raté le plus fréquent : <b>"+sens.nom+"</b> ("+sens.n+"×).";
+  if(!pire&&!sens) t2+=" Le club et la cible ne sont pas renseignés : sans eux, impossible d’aller plus loin que la distance.";
+  return t2;
+}
+/* le diagnostic renvoie vers l'exercice de l'app qui le travaille */
+function leakDrill(cat,shots){
+  var mine=shots.filter(function(x){return x.cat===cat;});
+  if(cat==="Putting"){
+    var ex=topLabel(mine.reduce(function(a,x){return a.concat(x.exec||[]);},[]));
+    var rd=topLabel(mine.map(function(x){return x.read;}).filter(function(r){return r&&r!=="Lue droite";}));
+    if(rd&&(!ex||rd.n>=ex.n)){
+      var sous=(rd.nom==="Sous-lue"||rd.nom==="Sur-lue");
+      return "Break Chart Training et Slope / Feet Training, dans Practice"+
+        (sous?". Et l’onglet Visée : pente mesurée, stimp, point de visée en centimètres — c’est exactement l’erreur qu’il chiffre.":".");
+    }
+    if(ex&&ex.nom==="Vitesse") return "Speed Ladder et Speed Performance Drill, dans Practice.";
+    if(ex&&ex.nom==="Visée") return "Aim Drill et Custom Gate Drill, dans Practice.";
+    if(ex&&ex.nom==="Frappe") return "Custom Gate Drill, dans Practice.";
+    return "Les séances putting, dans Practice.";
+  }
+  if(cat==="Petit jeu") return "Les séances petit jeu, dans Practice.";
+  if(cat==="Pénalités") return null;
+  return "Les séances long jeu, dans Practice.";
+}
+function leakHTML(selected){
+  var rounds=selected.map(function(x){return x.round;});
+  var shots=shotSG(rounds), tours=rounds.length;
+  var rank=leakRank(shots,tours);
+  if(!rank.length) return "";
+  var perdus=rank.filter(function(r){return r.v<0;});
+  var pire=perdus[0];
+  var lignes=rank.map(function(r){
+    var neg=r.v<0;
+    return '<tr><td><b>'+r.cat+'</b></td>'+
+      '<td class="'+(neg?"sg-neg":"sg-pos")+'">'+sgTxt(r.v)+'</td>'+
+      '<td class="muted">'+sgTxt(r.parTour)+' / tour</td></tr>';
+  }).join("");
+  return '<div class="card"><p class="label">Fuites — classées par coups perdus</p>'+
+    '<p class="muted" style="margin-top:0">'+tours+(tours<2?' partie complète':' parties complètes')+' sur la période.</p>'+
+    '<table class="sum"><tbody>'+lignes+'</tbody></table>'+
+    (pire?'<div class="leak-top"><p><b>La principale : '+pire.cat+'</b>, '+
+      sgTxt(pire.parTour)+' par tour.</p>'+
+      '<p>'+leakDetail(pire.cat,shots)+'</p>'+
+      (leakDrill(pire.cat,shots)?'<p class="muted">À travailler : '+leakDrill(pire.cat,shots)+'</p>':'')+
+      '</div>'
+     :'<p class="muted" style="margin-top:10px">Aucun secteur en perte sur la période.</p>')+
+    '</div>';
+}
 function paintStats(){
   show("Stats");
   $("hTitle").textContent="Stats";
@@ -1973,7 +2142,7 @@ function paintStats(){
     '<div class="critrow sh"><span class="k">Au</span>'+
       '<input class="txt dateline" type="date" id="statsTo" value="'+today+'"></div>'+
     '</div>'+
-    '<div id="statsProgress"></div>';
+    '<div id="statsLeak"></div><div id="statsProgress"></div>';
   function render(){
     labels.forEach(function(label,i){
       $("statsSector"+i).setAttribute("aria-pressed",String(i===section));
@@ -1989,6 +2158,7 @@ function paintStats(){
     var seances=puttingLog().filter(dansPeriode).length+(S.ladderSessions||[]).filter(dansPeriode).length+
                 shortSessions().filter(dansPeriode).length+longSessions().filter(dansPeriode).length;
     if(!selected.length && !seances){        // rien du tout : un seul message au lieu de trois cartes vides
+      $("statsLeak").innerHTML="";
       $("statsProgress").innerHTML='<div class="card" role="status"><p>Rien sur cette période.</p>'+
         (datesCo.length?'<button class="btn small" id="statsAll">Voir tout l’historique</button>'
                        :'<p class="muted">Les stats arrivent dès qu’une partie est terminée et enregistrée, ou qu’un exercice est fait.</p>')+
@@ -1998,6 +2168,7 @@ function paintStats(){
       };
       return;
     }
+    $("statsLeak").innerHTML=selected.length?leakHTML(selected):"";
     $("statsProgress").innerHTML=selected.length?sectorStats(section,selected):
       '<div class="card"><p>Aucune partie complète sur cette période.</p></div>';
     if(section===0){
