@@ -1371,6 +1371,14 @@ function formLong(ins,num,autoTee){
   var calc=ventRelatif(holeCap(cur)), calcule=false;
   var ventRepris=ventFromPrev(ins), latRepris=ventFromPrev(ins,"ventLat");
   if(!ventRepris&&!latRepris&&calc){ ventRepris=calc.vent; latRepris=calc.lat; calcule=true; }
+  var distAuto=null;
+  var proposeDist=function(){
+    if(num===1) return null;                     // au départ, c'est la longueur du trou
+    var d=distGreen(cur); if(d==null) return null;
+    if(d<DIST_MIN_GPS) return null;
+    if(d>(dist(cur)||600)+60) return null;       // incohérent : mauvais trou ou mauvais point
+    return d;
+  };
   var st={lie:lieFromPrev(num,ins), dist:null, intent:null, vent:ventRepris, ventLat:latRepris,
           club:(num===1 && par(cur)>3) ? "Dr" : null};
   var e=$("entry");
@@ -1379,6 +1387,7 @@ function formLong(ins,num,autoTee){
   /* au départ, le club dit déjà l'intention : on ne demande rien de plus */
   function needIntent(){ return !tee1 && ((st.dist&&st.dist>180) || (par(cur)===5 && num===2) || st.lie==="Arbres"); }
   function toggleIntent(){ var b=$("intBox"); if(b) b.classList.toggle("hidden", !needIntent()); }
+  if(st.dist==null){ var d0=proposeDist(); if(d0!=null){ st.dist=d0; distAuto=d0; } }
   function render(){
     e.innerHTML=(tee1?'':'<p class="label">1 · Position de balle</p><div class="rowscroll" id="lies"></div>')+
       '<p class="label">'+(tee1?'1':'2')+' · Club'+(tee1?' au départ':'')+(st.club?' — '+st.club:'')+'</p><div class="rowscroll" id="clubs"></div>'+
@@ -1386,7 +1395,9 @@ function formLong(ins,num,autoTee){
       '<div class="stepper"><button id="mm">−</button>'+
         '<input class="bigin" id="dv" type="number" inputmode="numeric" step="1" min="1" placeholder="—" value="'+(st.dist||"")+'">'+
         '<button id="pp">+</button></div>'+
-      '<div class="bigu">valeur du télémètre (m)</div>'+
+      '<div class="bigu">'+((distAuto!=null&&st.dist===distAuto)
+        ?'GPS · centre du green — télémètre pour viser le drapeau'
+        :'valeur du télémètre (m)')+'</div>'+
       '<div id="intBox" class="'+(needIntent()?"":"hidden")+'" style="margin-bottom:14px">'+
         '<p class="label">Intention</p><div class="rowscroll" id="cint" style="margin-bottom:4px"></div></div>'+
       boussole()+
@@ -1465,10 +1476,19 @@ function formLong(ins,num,autoTee){
       if(!st.dist){ toast("Distance manquante"); $("dv").focus(); return; }   // rien ne part sans distance
       addShot({type:"long",lie:st.lie,dist:st.dist,club:st.club,vent:st.vent,ventLat:st.ventLat,
       ventKmh:(S.round.meteo?S.round.meteo.kmh:null),
+      dgps:(distAuto!=null&&st.dist===distAuto)||undefined,
       intent:(needIntent()?st.intent:null)},ins); };
     if($("ca")) $("ca").onclick=function(){ draft=null; formOpen=false; paintEntry(); paintHoleBar(); };
   }
-  gpsDemande();          // le relevé a le temps d'arriver avant l'enregistrement
+  /* le relevé arrive après l'ouverture : on remplit la distance quand il tombe,
+     sans jamais écraser ce qui a été tapé entre-temps */
+  gpsDemande(function(pos){
+    if(!pos||!$("dv")) return;
+    sync();
+    if(st.dist!=null) return;
+    var d=proposeDist(); if(d==null) return;
+    st.dist=d; distAuto=d; render();
+  });
   /* le départ s'ouvre tout seul : la barre du bas reste celle du trou */
   if(!autoTee){ formOpen=true; $("shotList").innerHTML=""; }
   paintHoleBar();
@@ -1765,6 +1785,20 @@ function boussole(){
                                       :"parcours sans axe : importe-le d’OpenStreetMap")+
     ' · relevé il y a '+(age<1?"moins d’une minute":age+" min")+
     '<br><u>touche pour relever à nouveau</u></span></div></div>';
+}
+/* Distance de la balle au CENTRE DU GREEN, pas au drapeau : le dernier nœud de
+   la ligne OSM est le milieu du green, et le drapeau bouge chaque jour. Sur les
+   tables de Broadie, 8 m d'erreur coûtent 0,02 à 0,06 coup entre 60 et 250 m —
+   négligeable. Sous 60 m la courbe se redresse et l'erreur relative explose :
+   on ne propose rien, c'est le télémètre ou le pas. */
+var DIST_MIN_GPS=60;
+function distGreen(i){
+  var c=course(), li=c&&c.lignes&&c.lignes[i];
+  if(!li||!li.length) return null;
+  var p=gpsPourCoup(); if(!p) return null;
+  if(p.ac>15) return null;                       // relevé trop flou pour servir
+  var g=li[li.length-1];
+  return Math.round(hav({lat:p.la,lon:p.lo},{lat:g[0],lon:g[1]}));
 }
 function holeCap(i){
   var c=course();
