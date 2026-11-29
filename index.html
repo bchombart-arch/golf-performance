@@ -1051,6 +1051,12 @@ function paintParcours(){
         '<input class="txt" id="gStimp" type="number" inputmode="decimal" step="0.5" placeholder="ex. 9,5" '+
           'value="'+((S.round.green&&S.round.green.stimp)||"")+'" style="margin-bottom:14px">'+
         '<p class="label" style="margin-bottom:6px">Qualité</p><div class="rowscroll" id="gQual" style="margin-bottom:0"></div></div>'+
+        '<div class="card"><p class="label">Vent</p>'+
+        '<p class="muted" id="mtOut" style="margin-top:0"></p>'+
+        '<button class="btn small" id="mtGo" style="margin-top:10px">Relever le vent maintenant</button>'+
+        '<p class="muted" style="margin-top:10px">Mesure à 10 m au-dessus d’un sol dégagé. '+
+        'Sous les arbres de Bondues la balle en voit nettement moins : c’est une référence, pas la vérité du coup. '+
+        'Toutes les cases restent modifiables à la saisie.</p></div>'+
         '<div class="card"><p class="label">Position GPS</p>'+
         '<div class="rowscroll" id="gpsRow"></div>'+
         '<p class="muted" id="gpsOut" style="margin-top:10px"></p>'+
@@ -1174,6 +1180,8 @@ function paintParcours(){
     gpsPaint();
   }
   if($("osmGo")) $("osmGo").onclick=osmTest;
+  if($("mtOut")) $("mtOut").textContent=meteoTexte();
+  if($("mtGo")) $("mtGo").onclick=meteoCherche;
   var gq=$("gQual");
   QUALS.forEach(function(q){
     var b=document.createElement("button");
@@ -1336,7 +1344,10 @@ function lieFromPrev(num,ins){
 function formLong(ins,num,autoTee){
   var tee1=(num===1);   // départ : position de balle imposée, pas de choix à faire
   var base = (num===1 && dist(cur)) ? dist(cur) : 100;   // point de départ des boutons − et +, pas une valeur inscrite
+  /* priorité au choix déjà fait sur ce trou ; sinon le vent relevé et l'axe du trou */
+  var calc=ventRelatif(holeCap(cur)), calcule=false;
   var ventRepris=ventFromPrev(ins), latRepris=ventFromPrev(ins,"ventLat");
+  if(!ventRepris&&!latRepris&&calc){ ventRepris=calc.vent; latRepris=calc.lat; calcule=true; }
   var st={lie:lieFromPrev(num,ins), dist:null, intent:null, vent:ventRepris, ventLat:latRepris,
           club:(num===1 && par(cur)>3) ? "Dr" : null};
   var e=$("entry");
@@ -1359,7 +1370,9 @@ function formLong(ins,num,autoTee){
       '<div class="critrow sh"><span class="k">Travers</span><div class="rowscroll" id="cvlat"></div></div>'+
       (((ventRepris&&st.vent===ventRepris)||(latRepris&&st.ventLat===latRepris))
         ?'<p class="muted" style="margin:-6px 0 10px;font-size:.78em">'+
-         'Repris du coup précédent de ce trou — touche une autre case s’il a tourné.</p>'
+         (calcule
+           ?'Calculé d’après le vent relevé ('+calc.kmh+' km/h) et l’axe du trou — corrige si ça ne colle pas.'
+           :'Repris du coup précédent de ce trou — touche une autre case s’il a tourné.')+'</p>'
         :'<p class="muted" style="margin:-6px 0 10px;font-size:.78em">'+
          'Travers : G→D pousse la balle à droite, D→G à gauche.</p>')+
       (num===1&&dist(cur)?'<div class="chips" id="quick" style="margin-bottom:10px"></div>':'')+
@@ -1390,13 +1403,13 @@ function formLong(ins,num,autoTee){
     if(vw) WINDS.forEach(function(x){
       var b=document.createElement("button");
       b.className="chip"+(st.vent===x?" sel":""); b.textContent=x;
-      b.onclick=function(){ sync(); st.vent=(st.vent===x?null:x); ventRepris=null; render(); }; vw.appendChild(b);
+      b.onclick=function(){ sync(); st.vent=(st.vent===x?null:x); ventRepris=null; calcule=false; render(); }; vw.appendChild(b);
     });
     var lw=$("cvlat");
     if(lw) WINDS_LAT.forEach(function(x){
       var b=document.createElement("button");
       b.className="chip"+(st.ventLat===x?" sel":""); b.textContent=x;
-      b.onclick=function(){ sync(); st.ventLat=(st.ventLat===x?null:x); latRepris=null; render(); }; lw.appendChild(b);
+      b.onclick=function(){ sync(); st.ventLat=(st.ventLat===x?null:x); latRepris=null; calcule=false; render(); }; lw.appendChild(b);
     });
     var iw=$("cint");
     INTENTS.forEach(function(x){
@@ -1410,6 +1423,7 @@ function formLong(ins,num,autoTee){
     $("ok").onclick=function(){ sync();
       if(!st.dist){ toast("Distance manquante"); $("dv").focus(); return; }   // rien ne part sans distance
       addShot({type:"long",lie:st.lie,dist:st.dist,club:st.club,vent:st.vent,ventLat:st.ventLat,
+      ventKmh:(S.round.meteo?S.round.meteo.kmh:null),
       intent:(needIntent()?st.intent:null)},ins); };
     if($("ca")) $("ca").onclick=function(){ draft=null; formOpen=false; paintEntry(); paintHoleBar(); };
   }
@@ -1614,6 +1628,58 @@ function gpsUneFois(cb){
   },function(e){
     cb(null,(e&&e.code===1)?"accès à la position refusé":(e&&e.code===3)?"délai dépassé":"position indisponible");
   },{enableHighAccuracy:true,timeout:12000,maximumAge:30000});
+}
+/* ---------- VENT RELEVÉ : direction et force ---------- */
+/* Aucun téléphone n'a de capteur de vent, et une app web ne peut pas lire
+   l'app Météo d'Apple. On interroge donc Open-Meteo pour la position : libre,
+   sans clé, sans traceur. Convention météo : la direction est celle d'où VIENT
+   le vent. Mesure à 10 m au-dessus d'un sol dégagé — sous les arbres d'un
+   parcours boisé, la balle en voit nettement moins. C'est une référence, pas
+   la vérité du coup : toutes les cases restent modifiables. */
+var ROSE=["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSO","SO","OSO","O","ONO","NO","NNO"];
+function rose(deg){ return ROSE[Math.round(((deg%360)+360)%360/22.5)%16]; }
+function forceNom(k){ return k<8?"nul":k<20?"léger":k<35?"modéré":"fort"; }
+function meteoCherche(){
+  var out=$("mtOut"); if(!out) return;
+  out.textContent="Recherche de ta position…";
+  gpsUneFois(function(p,err){
+    if(!p){ out.textContent="Impossible sans position : "+err+"."; return; }
+    out.textContent="Relevé du vent…";
+    fetch("https://api.open-meteo.com/v1/forecast?latitude="+p.la+"&longitude="+p.lo+
+          "&current=wind_speed_10m,wind_direction_10m,wind_gusts_10m&wind_speed_unit=kmh")
+      .then(function(r){ if(!r.ok) throw new Error("HTTP "+r.status); return r.json(); })
+      .then(function(d){
+        var c=d&&d.current; if(!c||c.wind_direction_10m==null) throw new Error("réponse vide");
+        S.round.meteo={deg:Math.round(c.wind_direction_10m), kmh:Math.round(c.wind_speed_10m),
+                       raf:Math.round(c.wind_gusts_10m||0), t:Date.now()};
+        save(); paintParcours();
+      })
+      .catch(function(e){ out.textContent="Service météo injoignable ("+(e&&e.message||"réseau")+"). Tu peux saisir le vent à la main comme avant."; });
+  });
+}
+function meteoTexte(){
+  var m=S.round&&S.round.meteo;
+  if(!m) return "Rien de relevé. Le vent sert à pré-remplir « Vent » et « Travers » à la saisie, "+
+    "à condition que le parcours ait été importé d’OpenStreetMap — c’est lui qui donne l’axe de chaque trou.";
+  var age=Math.round((Date.now()-m.t)/60000);
+  return "Vent de "+rose(m.deg)+" ("+m.deg+"°), "+m.kmh+" km/h"+
+    (m.raf>m.kmh+5?", rafales "+m.raf:"")+" — "+forceNom(m.kmh)+". "+
+    "Relevé il y a "+(age<1?"moins d’une minute":age+" min")+".";
+}
+/* angle du vent par rapport à l'axe du coup : 0 = dans le dos, 180 = de face */
+function ventRelatif(capTrou){
+  var m=S.round&&S.round.meteo;
+  if(!m||capTrou==null) return null;
+  if(m.kmh<8) return {vent:"Nul",lat:"Nul",kmh:m.kmh};
+  var th=(((m.deg+180)-capTrou)%360+360)%360, r=th*Math.PI/180;
+  var lon=Math.cos(r), lat=Math.sin(r);
+  return {vent: lon>0.35?"Portant":lon<-0.35?"Contre":"Nul",
+          lat:  lat>0.35?"G→D":   lat<-0.35?"D→G":   "Nul",
+          kmh:m.kmh};
+}
+function holeCap(i){
+  var c=course();
+  return (c&&c.caps&&c.caps[i]!=null)?c.caps[i]:null;
 }
 /* ---------- OPENSTREETMAP : le parcours est-il cartographié ? ---------- */
 /* golf=hole est une ligne du départ au green : premier nœud le départ, dernier
