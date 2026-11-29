@@ -206,14 +206,14 @@
   /* saisie */
   .big{font-size:2.6em;font-weight:800;text-align:center;line-height:1;margin:4px 0 2px}
   .bigin{width:100%;min-height:var(--tap);border:2px solid var(--line);border-radius:14px;background:var(--card);
-    font-size:2.2em;font-weight:800;text-align:center;padding:0 6px;-moz-appearance:textfield}
+    font-size:1.8em;font-weight:800;text-align:center;padding:0 6px;-moz-appearance:textfield}
   .bigin:focus{border-color:var(--blue);outline:none}
   .bigin::-webkit-outer-spin-button,.bigin::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
   .bigu{text-align:center;font-size:.6em;font-weight:700;color:var(--ink2);text-transform:uppercase;
     letter-spacing:.05em;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   html.xl .bigu{font-size:.52em}
   .stepper{display:grid;grid-template-columns:var(--tap) 1fr var(--tap);gap:10px;align-items:center;margin-bottom:10px}
-  .stepper button{min-height:var(--tap);border:2px solid var(--line);background:var(--card);border-radius:14px;font-size:1.8em;font-weight:800}
+  .stepper button{min-height:var(--tap);border:2px solid var(--line);background:var(--card);border-radius:14px;font-size:1.5em;font-weight:800}
   .chips{display:flex;flex-wrap:wrap;gap:8px}
   .chip{border:2px solid var(--line);background:var(--card);border-radius:12px;padding:0 14px;min-height:56px;font-weight:700;font-size:1em;flex:1 0 auto}
   .chip.sel{border-color:var(--blue);background:var(--blue);color:#fff}
@@ -1373,10 +1373,10 @@ function formLong(ins,num,autoTee){
       boussole()+
       '<div class="critrow sh"><span class="k">Vent</span><div class="rowscroll" id="cvent"></div></div>'+
       '<div class="critrow sh"><span class="k">Travers</span><div class="rowscroll" id="cvlat"></div></div>'+
-      (((ventRepris&&st.vent===ventRepris)||(latRepris&&st.ventLat===latRepris))
+      ((calcule||(ventRepris&&st.vent===ventRepris)||(latRepris&&st.ventLat===latRepris))
         ?'<p class="muted" style="margin:-6px 0 10px;font-size:.78em">'+
          (calcule
-           ?'Calculé d’après le vent relevé ('+calc.kmh+' km/h) et l’axe du trou — corrige si ça ne colle pas.'
+           ?'Calculé d’après le vent relevé ('+((S.round.meteo&&S.round.meteo.kmh)||0)+' km/h) et l’axe du trou — corrige si ça ne colle pas.'
            :'Repris du coup précédent de ce trou — touche une autre case s’il a tourné.')+'</p>'
         :'<p class="muted" style="margin:-6px 0 10px;font-size:.78em">'+
          'Travers : G→D pousse la balle à droite, D→G à gauche.</p>')+
@@ -1410,6 +1410,16 @@ function formLong(ins,num,autoTee){
       b.className="chip"+(st.vent===x?" sel":""); b.textContent=x;
       b.onclick=function(){ sync(); st.vent=(st.vent===x?null:x); ventRepris=null; calcule=false; render(); }; vw.appendChild(b);
     });
+    if($("vboxGo")) $("vboxGo").onclick=function(){
+      sync();                          // la distance deja tapee est relue avant tout re-rendu
+      this.disabled=true;
+      meteoCherche(function(){
+        /* rien n'a encore été touché : on pré-remplit comme à l'ouverture */
+        var c=ventRelatif(holeCap(cur));
+        if(c && st.vent==null && st.ventLat==null){ st.vent=c.vent; st.ventLat=c.lat; calcule=true; }
+        render();                      // st est conservé : la distance tapée ne bouge pas
+      },"vboxMsg");
+    };
     var lw=$("cvlat");
     if(lw) WINDS_LAT.forEach(function(x){
       var b=document.createElement("button");
@@ -1644,8 +1654,8 @@ function gpsUneFois(cb){
 var ROSE=["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSO","SO","OSO","O","ONO","NO","NNO"];
 function rose(deg){ return ROSE[Math.round(((deg%360)+360)%360/22.5)%16]; }
 function forceNom(k){ return k<8?"nul":k<20?"léger":k<35?"modéré":"fort"; }
-function meteoCherche(){
-  var out=$("mtOut"); if(!out) return;
+function meteoCherche(apres,cible){
+  var out=$(cible||"mtOut"); if(!out) return;
   out.textContent="Recherche de ta position…";
   gpsUneFois(function(p,err){
     if(!p){ out.textContent="Impossible sans position : "+err+"."; return; }
@@ -1657,7 +1667,7 @@ function meteoCherche(){
         var c=d&&d.current; if(!c||c.wind_direction_10m==null) throw new Error("réponse vide");
         S.round.meteo={deg:Math.round(c.wind_direction_10m), kmh:Math.round(c.wind_speed_10m),
                        raf:Math.round(c.wind_gusts_10m||0), t:Date.now()};
-        save(); paintParcours();
+        save(); (apres||paintParcours)();
       })
       .catch(function(e){ out.textContent="Service météo injoignable ("+(e&&e.message||"réseau")+"). Tu peux saisir le vent à la main comme avant."; });
   });
@@ -1686,7 +1696,11 @@ function ventRelatif(capTrou){
    La flèche montre où VA le vent, donc une flèche vers le haut est un vent
    dans le dos. Le N indique le nord réel pour se repérer sur le terrain. */
 function boussole(){
-  var m=S.round&&S.round.meteo; if(!m) return "";
+  var m=S.round&&S.round.meteo;
+  if(!m) return '<div class="ventbox" id="vbox">'+
+    '<div><b>Vent non relevé</b><span class="muted" id="vboxMsg">La boussole et le pré-remplissage '+
+    'contre / travers s’affichent une fois le vent connu.</span>'+
+    '<button class="btn small" id="vboxGo" style="margin-top:8px">Relever le vent</button></div></div>';
   var cap=holeCap(cur);
   var th = cap!=null ? (((m.deg+180)-cap)%360+360)%360 : ((m.deg+180)%360);
   var nord = cap!=null ? ((-cap)%360+360)%360 : 0;
