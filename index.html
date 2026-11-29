@@ -78,6 +78,7 @@
     -webkit-mask-image:linear-gradient(90deg,#000 0,#000 94%,transparent 100%);
             mask-image:linear-gradient(90deg,#000 0,#000 94%,transparent 100%)}
   .rowscroll::-webkit-scrollbar{display:none}
+  .rowscroll>.chip{white-space:nowrap;flex:0 0 auto}
   /* niveau à bulle */
   .lvl{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
   .lvl-dial{position:relative;width:132px;height:132px;flex:0 0 auto;border-radius:50%;
@@ -212,10 +213,7 @@
   .chips{display:flex;flex-wrap:wrap;gap:8px}
   .chip{border:2px solid var(--line);background:var(--card);border-radius:12px;padding:0 14px;min-height:56px;font-weight:700;font-size:1em;flex:1 0 auto}
   .chip.sel{border-color:var(--blue);background:var(--blue);color:#fff}
-  /* rangée tenue sur une seule ligne : le texte passe à la ligne dans le bouton */
-  .chips.one{flex-wrap:nowrap}
-  .chips.one .chip{flex:1 1 0;min-width:0;padding:0 6px;white-space:normal;line-height:1.1;font-size:.92em;
-    display:flex;align-items:center;justify-content:center;text-align:center}
+  /* les rangées d'un seul choix défilent au doigt plutôt que de couper les mots */
   .pad{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
   .pad .m{min-height:54px;border-radius:14px;border:2px solid var(--line);background:var(--card);
     font-weight:800;font-size:.92em;display:flex;flex-direction:column;align-items:center;
@@ -1041,18 +1039,18 @@ function paintParcours(){
         '</div>'+
         '<p class="muted" id="osmOut" style="margin-top:10px">OpenStreetMap est une base libre et gratuite. '+
         'L’app cherche les trous cartographiés autour de ta position : par, distances et axe départ → green.</p></div>'+
-        '<div class="card"><p class="label">Départ joué</p><div class="chips" id="tlist"></div>'+
-        '<button class="btn small" id="tNew" style="margin-top:10px">Ajouter un départ</button></div>'+
+        '<div class="card"><p class="label">Départ joué</p><div class="rowscroll" id="tlist" style="margin-bottom:0"></div>'+
+        '<button class="btn small" id="tNew" style="margin-top:14px">Ajouter un départ</button></div>'+
         '<div class="card"><p class="label">Les 18 trous — '+c.name+'</p>'+
         '<table class="ed"><thead><tr><th>Trou</th><th>Par</th><th>Distance (m)</th></tr></thead><tbody id="rows"></tbody></table>'+
         (c.src?'<p class="muted" style="margin-top:10px">'+c.src+'</p>':'')+
         '<button class="btn small" id="paste" style="margin-top:10px">Coller une carte de score</button></div>'+
-        '<div class="card"><p class="label">Type de tour</p><div class="chips one" id="rType"></div></div>'+
+        '<div class="card"><p class="label">Type de tour</p><div class="rowscroll" id="rType" style="margin-bottom:0"></div></div>'+
         '<div class="card"><p class="label">Conditions du green</p>'+
         '<p class="label" style="margin-bottom:6px">Vitesse (stimp)</p>'+
         '<input class="txt" id="gStimp" type="number" inputmode="decimal" step="0.5" placeholder="ex. 9,5" '+
           'value="'+((S.round.green&&S.round.green.stimp)||"")+'" style="margin-bottom:14px">'+
-        '<p class="label" style="margin-bottom:6px">Qualité</p><div class="chips" id="gQual"></div></div>'+
+        '<p class="label" style="margin-bottom:6px">Qualité</p><div class="rowscroll" id="gQual" style="margin-bottom:0"></div></div>'+
         '<div class="card"><p class="label">Position GPS</p>'+
         '<div class="rowscroll" id="gpsRow"></div>'+
         '<p class="muted" id="gpsOut" style="margin-top:10px"></p>'+
@@ -1803,8 +1801,8 @@ function askApproachResult(idx){
       '<p class="muted" style="margin:0 0 6px">Trou '+h.n+' · par '+par(cur)+(s.club?' · '+s.club:'')+' · '+s.dist+' m</p>'+
       '<div class="pad" id="ap"></div>'+
       '<button class="btn" id="aIn" style="margin-top:12px">⛳ Balle rentrée — aucun putt</button>'+
-      '<p class="label" style="margin-top:16px">Drapeau</p><div class="chips one" id="apin"></div>'+
-      (miss?'<p class="label" style="margin-top:14px">Position de balle</p><div class="chips" id="al"></div>'+
+      '<p class="label" style="margin-top:16px">Drapeau</p><div class="rowscroll" id="apin"></div>'+
+      (miss?'<p class="label" style="margin-top:14px">Position de balle</p><div class="rowscroll" id="al"></div>'+
             '<button class="btn small" id="aShort" style="margin-top:10px">'+
             (s.short?"✓ Côté court":"Côté court")+'</button>':'')+
       (miss?'<button class="btn primary" id="aOk" style="margin-top:12px">Enregistrer</button>':'')+
