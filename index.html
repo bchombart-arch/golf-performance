@@ -1039,10 +1039,11 @@ function paintParcours(){
   var h='<div class="card"><p class="label">Parcours</p><div class="grid" id="clist"></div>'+
         '<div class="grid g2" style="margin-top:10px">'+
           '<button class="btn small" id="cNew">Créer un parcours</button>'+
-          '<button class="btn small" id="osmGo">Charger depuis OpenStreetMap</button>'+
+          '<button class="btn small" id="osmGo">Chercher un parcours</button>'+
         '</div>'+
         '<p class="muted" id="osmOut" style="margin-top:10px">OpenStreetMap est une base libre et gratuite. '+
-        'L’app cherche les trous cartographiés autour de ta position : par, distances et axe départ → green.</p></div>'+
+        'L’app liste les parcours dans 30 km autour de toi — donc depuis chez toi aussi — puis importe '+
+        'les par, les distances et l’axe de chaque trou de celui que tu choisis.</p></div>'+
         '<div class="card"><p class="label">Départ joué</p><div class="rowscroll" id="tlist" style="margin-bottom:0"></div>'+
         '<button class="btn small" id="tNew" style="margin-top:14px">Ajouter un départ</button></div>'+
         '<div class="card"><p class="label">Les 18 trous — '+c.name+'</p>'+
@@ -1792,13 +1793,57 @@ function osmGroupes(els){
   return g;
 }
 var osmTrouve=null;
+var osmRayon=30;                      // km : de chez soi jusqu'au club
 function osmTest(){
   var out=$("osmOut"); if(!out) return;
   out.textContent="Recherche de ta position…";
   gpsUneFois(function(p,err){
     if(!p){ out.textContent="Impossible sans position : "+err+"."; return; }
-    osmRequete(p,out);
+    osmClubs(p,out);
   });
+}
+/* Un parcours se cherche depuis chez soi : on liste d'abord les clubs dans un
+   large rayon, puis on ne va lire les trous que de celui qu'on choisit. */
+function osmClubs(p,out){
+  out.textContent="Recherche des parcours dans "+osmRayon+" km…";
+  var r=osmRayon*1000;
+  var q='[out:json][timeout:30];('+
+        'way(around:'+r+','+p.la+','+p.lo+')["leisure"="golf_course"];'+
+        'relation(around:'+r+','+p.la+','+p.lo+')["leisure"="golf_course"];'+
+        ');out tags center;';
+  osmFetch(q).then(function(d){
+    var clubs=(d.elements||[]).filter(function(e){return e.center||e.lat;}).map(function(e){
+      var c=e.center||{lat:e.lat,lon:e.lon};
+      return {nom:(e.tags&&(e.tags.name||e.tags["golf:course:name"]))||"Parcours sans nom",
+              la:c.lat, lo:c.lon, km:hav({lat:p.la,lon:p.lo},c)/1000};
+    }).sort(function(a,b){ return a.km-b.km; }).slice(0,12);
+    if(!clubs.length){
+      out.textContent="Aucun parcours cartographié dans "+osmRayon+" km. J’essaie quand même les trous autour de toi…";
+      osmRequete(p,out,3000); return;
+    }
+    osmClubsRendu(clubs,out);
+  }).catch(function(e){ osmErreur(e,out); });
+}
+function osmClubsRendu(clubs,out){
+  out.innerHTML='<b>'+clubs.length+(clubs.length<2?" parcours trouvé":" parcours trouvés")+
+    '</b> dans '+osmRayon+' km, du plus proche au plus loin :<br>'+
+    clubs.map(function(c,i){
+      return '<button class="btn small" id="osmC'+i+'" style="margin-top:8px">'+
+        c.nom+' — '+fmt(Math.round(c.km*10)/10)+' km</button>';
+    }).join("")+
+    '<p class="muted" style="margin-top:10px">Touche un parcours pour en lire les trous. '+
+    'Rien n’oblige à être sur place : la position ne sert qu’à trier la liste.</p>';
+  clubs.forEach(function(c,i){
+    var b=$("osmC"+i);
+    if(b) b.onclick=function(){ out.textContent="Lecture des trous de "+c.nom+"…";
+      osmRequete({la:c.la,lo:c.lo},out,2500,c.nom); };
+  });
+}
+function osmErreur(e,out){
+  var m=(e&&e.message)||"erreur réseau";
+  out.textContent= m.indexOf("occupé")>=0
+    ? "Les serveurs OpenStreetMap sont saturés en ce moment — j’ai essayé les trois. Réessaie dans quelques minutes."
+    : "OpenStreetMap injoignable ("+m+"). Cette recherche a besoin de réseau ; le reste de l’app n’en a pas besoin.";
 }
 /* Le serveur principal d'Overpass rend souvent 502 ou 429 quand il est saturé.
    Ce n'est pas une panne de réseau : on repasse simplement sur un miroir. */
@@ -1819,26 +1864,22 @@ function osmFetch(q,i){
       return osmFetch(q,i+1);                 // miroir suivant
     });
 }
-function osmRequete(p,out){
-  out.textContent="Interrogation d’OpenStreetMap…";
-  var q='[out:json][timeout:25];way(around:3000,'+p.la+','+p.lo+')["golf"="hole"];out tags geom;';
+function osmRequete(p,out,rayon,nomClub){
+  var q='[out:json][timeout:30];way(around:'+(rayon||2500)+','+p.la+','+p.lo+')["golf"="hole"];out tags geom;';
   osmFetch(q)
     .then(function(d){
       var els=(d.elements||[]).filter(function(e){return e.tags&&e.geometry;});
       if(!els.length){
-        out.textContent="Aucun trou cartographié dans un rayon de 3 km. Les parcours d’ici ne sont pas encore dans OpenStreetMap — rien à importer. "+
-          "La base est libre et modifiable : les cartographier est possible, mais c’est un autre chantier.";
+        out.textContent=(nomClub?"Le contour de "+nomClub+" est cartographié, mais pas ses trous un par un. ":
+          "Aucun trou cartographié ici. ")+
+          "Sans la ligne départ → green, il n’y a ni par, ni distances, ni axe à importer. "+
+          "OpenStreetMap est modifiable : les tracer est possible, mais c’est un autre chantier.";
         return;
       }
       osmTrouve=osmGroupes(els);
       osmRendu(out);
     })
-    .catch(function(e){
-      var m=(e&&e.message)||"erreur réseau";
-      out.textContent= m.indexOf("occupé")>=0||m.indexOf("occupés")>=0
-        ? "Les serveurs OpenStreetMap sont saturés en ce moment — j’ai essayé les trois. Ça n’a rien à voir avec ton parcours ni avec ton réseau : réessaie dans quelques minutes."
-        : "OpenStreetMap injoignable ("+m+"). Cette recherche a besoin de réseau ; le reste de l’app n’en a pas besoin.";
-    });
+    .catch(function(e){ osmErreur(e,out); });
 }
 function osmRendu(out){
   var noms=Object.keys(osmTrouve||{});
