@@ -1035,7 +1035,12 @@ function paintParcours(){
   $("hSub").textContent="Référence des trous : par et distance";
   var c=course();
   var h='<div class="card"><p class="label">Parcours</p><div class="grid" id="clist"></div>'+
-        '<button class="btn small" id="cNew" style="margin-top:10px">Créer un parcours</button></div>'+
+        '<div class="grid g2" style="margin-top:10px">'+
+          '<button class="btn small" id="cNew">Créer un parcours</button>'+
+          '<button class="btn small" id="osmGo">Charger depuis OpenStreetMap</button>'+
+        '</div>'+
+        '<p class="muted" id="osmOut" style="margin-top:10px">OpenStreetMap est une base libre et gratuite. '+
+        'L’app cherche les trous cartographiés autour de ta position : par, distances et axe départ → green.</p></div>'+
         '<div class="card"><p class="label">Départ joué</p><div class="chips" id="tlist"></div>'+
         '<button class="btn small" id="tNew" style="margin-top:10px">Ajouter un départ</button></div>'+
         '<div class="card"><p class="label">Les 18 trous — '+c.name+'</p>'+
@@ -1055,9 +1060,7 @@ function paintParcours(){
         'Il servira à calculer la direction du coup, donc le vent, et la distance réellement parcourue par club. '+
         'Les putts n’en ont pas : la précision du GPS ne veut rien dire à l’échelle d’un putt. '+
         'Mesurer une distance est autorisé en compétition — c’est la pente qui ne l’est pas.</p>'+
-        '<p class="label" style="margin-top:16px">Parcours dans OpenStreetMap</p>'+
-        '<button class="btn small" id="osmGo">Chercher les trous autour de moi</button>'+
-        '<p class="muted" id="osmOut" style="margin-top:10px">Base libre et gratuite. Un test, rien n’est importé.</p></div>'+
+        '</div>'+
         '<div class="card"><p class="label">Mon sac — clubs proposés à la saisie</p>'+
         '<div class="chips" id="bag"></div>'+
         '<p class="muted" style="margin-top:10px">Le driver est pré-sélectionné au départ des par 4 et par 5.</p></div>';
@@ -1602,40 +1605,170 @@ function gpsPaint(){
   var el=$("gpsOut"); if(el) el.textContent=gpsTexte();
   var b=$("gpsNow"); if(b) b.disabled=!!gps.busy;
 }
+/* le bouton de recherche a besoin d'une position : le toucher vaut consentement
+   pour ce seul relevé, sans activer le suivi à chaque coup */
+function gpsUneFois(cb){
+  if(!navigator.geolocation){ cb(null,"ce navigateur n’expose pas la géolocalisation"); return; }
+  navigator.geolocation.getCurrentPosition(function(p){
+    gps.last={la:+p.coords.latitude.toFixed(6), lo:+p.coords.longitude.toFixed(6),
+              ac:Math.round((p.coords.accuracy||0)*10)/10, t:Date.now()};
+    gpsPaint(); cb(gps.last,null);
+  },function(e){
+    cb(null,(e&&e.code===1)?"accès à la position refusé":(e&&e.code===3)?"délai dépassé":"position indisponible");
+  },{enableHighAccuracy:true,timeout:12000,maximumAge:30000});
+}
 /* ---------- OPENSTREETMAP : le parcours est-il cartographié ? ---------- */
 /* golf=hole est une ligne du départ au green : premier nœud le départ, dernier
    le milieu du green. C'est exactement l'axe du trou, donc le cap, et les tags
    par et dist:<couleur> donnent la carte de score. */
+var OSM_TEES={white:"Blanc",yellow:"Jaune",red:"Rouge",blue:"Bleu",black:"Noir",
+              blanc:"Blanc",jaune:"Jaune",rouge:"Rouge",bleu:"Bleu",noir:"Noir",gold:"Or"};
+function hav(a,b){                       // distance en mètres entre deux points
+  var R=6371000, p=Math.PI/180;
+  var dla=(b.lat-a.lat)*p, dlo=(b.lon-a.lon)*p;
+  var x=Math.sin(dla/2)*Math.sin(dla/2)+
+        Math.cos(a.lat*p)*Math.cos(b.lat*p)*Math.sin(dlo/2)*Math.sin(dlo/2);
+  return 2*R*Math.asin(Math.min(1,Math.sqrt(x)));
+}
+function cap(a,b){                       // cap initial en degrés, 0 = nord
+  var p=Math.PI/180;
+  var y=Math.sin((b.lon-a.lon)*p)*Math.cos(b.lat*p);
+  var x=Math.cos(a.lat*p)*Math.sin(b.lat*p)-Math.sin(a.lat*p)*Math.cos(b.lat*p)*Math.cos((b.lon-a.lon)*p);
+  return (Math.atan2(y,x)/p+360)%360;
+}
+/* une ligne golf=hole : premier nœud le départ, dernier le milieu du green.
+   La longueur suit la ligne de jeu (nœuds intermédiaires des doglegs), le cap
+   va du départ au green. */
+function osmTrou(el){
+  var g=el.geometry||[], t=el.tags||{};
+  if(g.length<2) return null;
+  var lg=0,i; for(i=1;i<g.length;i++) lg+=hav(g[i-1],g[i]);
+  var dists={};
+  Object.keys(t).forEach(function(k){
+    if(k.indexOf("dist:")!==0) return;
+    var nom=OSM_TEES[k.slice(5).toLowerCase()]; if(!nom) return;
+    var v=parseInt(t[k],10); if(v>0) dists[nom]=v;
+  });
+  return {ref:parseInt(t.ref,10)||null, par:parseInt(t.par||t["par:white"],10)||null,
+          dists:dists, geo:Math.round(lg), cap:Math.round(cap(g[0],g[g.length-1])),
+          parcours:t["golf:course:name"]||t["golf:course"]||null};
+}
+function osmGroupes(els){
+  var g={};
+  els.forEach(function(el){
+    var tr=osmTrou(el); if(!tr) return;
+    var nom=tr.parcours||"Parcours sans nom";
+    (g[nom]||(g[nom]=[])).push(tr);
+  });
+  Object.keys(g).forEach(function(k){
+    g[k].sort(function(a,b){ return (a.ref||99)-(b.ref||99); });
+  });
+  return g;
+}
+var osmTrouve=null;
 function osmTest(){
   var out=$("osmOut"); if(!out) return;
-  var p=gps.last;
-  if(!p){ out.textContent="Il faut d’abord un relevé GPS : touche « Relever maintenant ». Le test cherche les trous cartographiés autour de ta position."; return; }
-  out.textContent="Interrogation d’OpenStreetMap…";
-  var q='[out:json][timeout:25];way(around:2500,'+p.la+','+p.lo+')["golf"="hole"];out tags center;';
-  fetch("https://overpass-api.de/api/interpreter",{method:"POST",body:"data="+encodeURIComponent(q)})
-    .then(function(r){ if(!r.ok) throw new Error("HTTP "+r.status); return r.json(); })
-    .then(function(d){
-      var els=(d.elements||[]).filter(function(e){return e.tags;});
-      if(!els.length){ out.textContent="Aucun trou cartographié dans un rayon de 2,5 km. Les parcours de ton côté ne sont pas encore dans OpenStreetMap — l’import ne servirait à rien ici."; return; }
-      var noms={}, avecPar=0, avecDist=0, refs=[];
-      els.forEach(function(e){
-        var t=e.tags;
-        var n=t["golf:course:name"]||t.name||"sans nom";
-        noms[n]=(noms[n]||0)+1;
-        if(t.par||t["par:white"]||t["par:blanc"]) avecPar++;
-        if(Object.keys(t).some(function(k){return k.indexOf("dist")===0;})) avecDist++;
-        if(t.ref) refs.push(t.ref);
-      });
-      var pl=function(n){ return n<2?" trou":" trous"; };
-      out.innerHTML="<b>"+els.length+pl(els.length)+" trouvé"+(els.length<2?"":"s")+"</b> dans 2,5 km.<br>"+
-        Object.keys(noms).map(function(n){return n+" : "+noms[n]+pl(noms[n]);}).join("<br>")+
-        "<br>Par renseigné sur "+avecPar+", distances sur "+avecDist+
-        ", numéro de trou sur "+refs.length+"."+
-        "<br>L’axe départ → green est disponible pour les "+els.length+", c’est lui qui donnera le vent et le cap.";
+  out.textContent="Recherche de ta position…";
+  gpsUneFois(function(p,err){
+    if(!p){ out.textContent="Impossible sans position : "+err+"."; return; }
+    osmRequete(p,out);
+  });
+}
+/* Le serveur principal d'Overpass rend souvent 502 ou 429 quand il est saturé.
+   Ce n'est pas une panne de réseau : on repasse simplement sur un miroir. */
+var OSM_SERVEURS=["https://overpass-api.de/api/interpreter",
+                  "https://overpass.kumi.systems/api/interpreter",
+                  "https://overpass.private.coffee/api/interpreter"];
+function osmFetch(q,i){
+  i=i||0;
+  if(i>=OSM_SERVEURS.length) return Promise.reject(new Error("les serveurs OpenStreetMap sont tous occupés"));
+  return fetch(OSM_SERVEURS[i],{method:"POST",body:"data="+encodeURIComponent(q)})
+    .then(function(r){
+      if(r.status===429||r.status===502||r.status===503||r.status===504) throw new Error("occupé "+r.status);
+      if(!r.ok) throw new Error("HTTP "+r.status);
+      return r.json();
     })
     .catch(function(e){
-      out.textContent="OpenStreetMap injoignable ("+(e&&e.message||"erreur réseau")+"). Il faut du réseau pour ce test ; le reste de l’app n’en a pas besoin.";
+      if(i+1>=OSM_SERVEURS.length) throw e;
+      return osmFetch(q,i+1);                 // miroir suivant
     });
+}
+function osmRequete(p,out){
+  out.textContent="Interrogation d’OpenStreetMap…";
+  var q='[out:json][timeout:25];way(around:3000,'+p.la+','+p.lo+')["golf"="hole"];out tags geom;';
+  osmFetch(q)
+    .then(function(d){
+      var els=(d.elements||[]).filter(function(e){return e.tags&&e.geometry;});
+      if(!els.length){
+        out.textContent="Aucun trou cartographié dans un rayon de 3 km. Les parcours d’ici ne sont pas encore dans OpenStreetMap — rien à importer. "+
+          "La base est libre et modifiable : les cartographier est possible, mais c’est un autre chantier.";
+        return;
+      }
+      osmTrouve=osmGroupes(els);
+      osmRendu(out);
+    })
+    .catch(function(e){
+      var m=(e&&e.message)||"erreur réseau";
+      out.textContent= m.indexOf("occupé")>=0||m.indexOf("occupés")>=0
+        ? "Les serveurs OpenStreetMap sont saturés en ce moment — j’ai essayé les trois. Ça n’a rien à voir avec ton parcours ni avec ton réseau : réessaie dans quelques minutes."
+        : "OpenStreetMap injoignable ("+m+"). Cette recherche a besoin de réseau ; le reste de l’app n’en a pas besoin.";
+    });
+}
+function osmRendu(out){
+  var noms=Object.keys(osmTrouve||{});
+  if(!noms.length){ out.textContent="Rien d’exploitable."; return; }
+  out.innerHTML=noms.map(function(nom,i){
+    var ts=osmTrouve[nom], n=ts.length;
+    var pars=ts.filter(function(t){return t.par;}).length;
+    var cols={}; ts.forEach(function(t){ Object.keys(t.dists).forEach(function(c){ cols[c]=1; }); });
+    var dep=Object.keys(cols);
+    var refs=ts.filter(function(t){return t.ref>=1&&t.ref<=18;}).length;
+    var geo=ts.reduce(function(a,t){return a+t.geo;},0);
+    return '<div style="margin-bottom:12px"><b>'+nom+'</b> — '+n+(n<2?" trou":" trous")+'<br>'+
+      'par renseigné sur '+pars+' · numéro sur '+refs+' · '+
+      (dep.length?'départs '+dep.join(", "):'aucune distance taguée')+'<br>'+
+      'longueur mesurée sur la géométrie : '+geo+' m<br>'+
+      'axe départ → green disponible sur les '+n+
+      '<br><button class="btn small" id="osmImp'+i+'" style="margin-top:8px">'+
+      (refs>=9?'Importer ce parcours':'Numéros de trou incomplets — importer quand même')+'</button></div>';
+  }).join("")+'<p class="muted">L’import crée un parcours dans ta liste : par, distances et cap de chaque trou. '+
+    'Tes parcours existants ne sont pas touchés.</p>';
+  noms.forEach(function(nom,i){
+    var b=$("osmImp"+i); if(b) b.onclick=function(){ osmImporte(nom); };
+  });
+}
+function osmImporte(nom){
+  var ts=(osmTrouve||{})[nom]||[], out=$("osmOut");
+  if(!ts.length) return;
+  var pars=[],caps=[],dist={},i,manque=[];
+  var cols={}; ts.forEach(function(t){ Object.keys(t.dists).forEach(function(c){ cols[c]=1; }); });
+  var dep=Object.keys(cols); if(!dep.length) dep=["Blanc"];
+  dep.forEach(function(c){ dist[c]=[]; });
+  for(i=1;i<=18;i++){
+    var t=null,k;
+    for(k=0;k<ts.length;k++) if(ts[k].ref===i) t=ts[k];
+    if(!t&&ts.length===18&&ts.every(function(x){return !x.ref;})) t=ts[i-1];   // pas de ref : on suit l'ordre
+    pars.push(t&&t.par?t.par:0);
+    caps.push(t?t.cap:null);
+    if(!t) manque.push(i);
+    dep.forEach(function(c){ dist[c].push(t?(t.dists[c]||t.geo||0):0); });
+  }
+  var co={id:"osm"+Date.now(), name:nom, pars:pars, caps:caps,
+          tees:dep.map(function(c){ return {name:c, dist:dist[c]}; }),
+          src:"Importé d’OpenStreetMap le "+displayRoundDate(localRoundDate())+
+              ". Distances taguées quand elles existent, sinon mesurées sur la géométrie — à vérifier contre ta carte de score."};
+  S.courses.push(co);
+  S.round.courseId=co.id; S.round.tee=co.tees[0].name;
+  save();
+  if(!store.ok){ S.courses.pop(); out.textContent="Enregistrement impossible. Réessaie sans fermer la page."; return; }
+  var sans=pars.filter(function(p){return !p;}).length;
+  toast(nom+" importé ✓");
+  paintParcours();
+  var o=$("osmOut");
+  if(o) o.innerHTML="<b>"+nom+" importé.</b> Il est sélectionné comme parcours du tour."+
+    (manque.length?"<br>Trous absents d’OpenStreetMap : "+manque.join(", ")+".":"")+
+    (sans?"<br>"+sans+(sans<2?" par":" pars")+" non renseigné"+(sans<2?"":"s")+" — à compléter dans « Les 18 trous ».":"")+
+    "<br>Vérifie les distances contre ta carte de score avant de jouer : OpenStreetMap n’est pas une source officielle.";
 }
 function addShot(s,ins){
   var h=hole(cur), at=(ins!=null)?ins:h.shots.length;
