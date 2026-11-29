@@ -103,6 +103,10 @@
   .aimbox.flat b{color:var(--ink);font-size:1.15em}
   .aimbox.warn{background:var(--todobg);border-color:var(--todo)}
   .aimbox.warn b{color:var(--todo);font-size:1.15em}
+  .ventbox{display:flex;gap:12px;align-items:center;margin:4px 0 10px}
+  .ventbox>div{flex:1 1 0;min-width:0}
+  .ventbox b{display:block;font-size:.95em;line-height:1.2}
+  .ventbox span{display:block;color:var(--ink2);font-size:.72em;line-height:1.25;margin-top:2px}
   .leak-top{margin-top:12px;padding:12px 14px;border-radius:14px;background:var(--todobg);
     border:2px solid var(--todo)}
   .leak-top p{margin:0 0 6px}
@@ -1366,6 +1370,7 @@ function formLong(ins,num,autoTee){
       '<div class="bigu">valeur du télémètre (m)</div>'+
       '<div id="intBox" class="'+(needIntent()?"":"hidden")+'" style="margin-bottom:14px">'+
         '<p class="label">Intention</p><div class="rowscroll" id="cint" style="margin-bottom:4px"></div></div>'+
+      boussole()+
       '<div class="critrow sh"><span class="k">Vent</span><div class="rowscroll" id="cvent"></div></div>'+
       '<div class="critrow sh"><span class="k">Travers</span><div class="rowscroll" id="cvlat"></div></div>'+
       (((ventRepris&&st.vent===ventRepris)||(latRepris&&st.ventLat===latRepris))
@@ -1675,7 +1680,47 @@ function ventRelatif(capTrou){
   var lon=Math.cos(r), lat=Math.sin(r);
   return {vent: lon>0.35?"Portant":lon<-0.35?"Contre":"Nul",
           lat:  lat>0.35?"G→D":   lat<-0.35?"D→G":   "Nul",
-          kmh:m.kmh};
+          kmh:m.kmh, th:th, deg:m.deg};
+}
+/* Boussole orientée sur le trou : le haut du cadran est la direction de jeu.
+   La flèche montre où VA le vent, donc une flèche vers le haut est un vent
+   dans le dos. Le N indique le nord réel pour se repérer sur le terrain. */
+function boussole(){
+  var m=S.round&&S.round.meteo; if(!m) return "";
+  var cap=holeCap(cur);
+  var th = cap!=null ? (((m.deg+180)-cap)%360+360)%360 : ((m.deg+180)%360);
+  var nord = cap!=null ? ((-cap)%360+360)%360 : 0;
+  var faible=m.kmh<8;
+  var coul=faible?"var(--none)":"var(--blue)";
+  var r=38, c=46;
+  var svg='<svg viewBox="0 0 92 92" width="92" height="92" aria-hidden="true" focusable="false">'+
+    '<circle cx="46" cy="46" r="'+r+'" fill="none" stroke="var(--line)" stroke-width="2"/>'+
+    '<line x1="46" y1="8" x2="46" y2="84" stroke="var(--line)" stroke-width="1"/>'+
+    '<line x1="8" y1="46" x2="84" y2="46" stroke="var(--line)" stroke-width="1"/>'+
+    /* axe de jeu : du joueur vers le trou, toujours vers le haut */
+    '<path d="M46 74 L46 22" stroke="var(--ok)" stroke-width="3" stroke-linecap="round"/>'+
+    '<path d="M46 16 l5 9 l-10 0 Z" fill="var(--ok)"/>'+
+    /* nord réel */
+    '<g transform="rotate('+nord.toFixed(1)+' 46 46)">'+
+      '<text x="46" y="7" text-anchor="middle" font-size="11" font-weight="800" fill="var(--ink2)">N</text></g>';
+  if(!faible){
+    svg+='<g transform="rotate('+th.toFixed(1)+' 46 46)">'+
+      '<path d="M46 62 L46 34" stroke="'+coul+'" stroke-width="5" stroke-linecap="round"/>'+
+      '<path d="M46 26 l7 12 l-14 0 Z" fill="'+coul+'"/></g>';
+  }
+  svg+='</svg>';
+  var dit;
+  if(faible) dit="Vent négligeable";
+  else if(cap==null) dit="Axe du trou inconnu";
+  else {
+    var v=ventRelatif(cap);
+    dit=(v.vent==="Nul"?"":v.vent)+(v.vent!=="Nul"&&v.lat!=="Nul"?", ":"")+
+        (v.lat==="G→D"?"pousse à droite":v.lat==="D→G"?"pousse à gauche":"")||"Vent de côté nul";
+  }
+  return '<div class="ventbox">'+svg+'<div><b>'+rose(m.deg)+' · '+m.kmh+' km/h</b>'+
+    '<span class="muted">'+dit+'</span>'+
+    '<span class="muted">'+(cap!=null?"flèche = où va le vent, haut du cadran = le trou"
+                                      :"parcours sans axe : importe-le d’OpenStreetMap")+'</span></div></div>';
 }
 function holeCap(i){
   var c=course();
@@ -1715,6 +1760,9 @@ function osmTrou(el){
   });
   return {ref:parseInt(t.ref,10)||null, par:parseInt(t.par||t["par:white"],10)||null,
           dists:dists, geo:Math.round(lg), cap:Math.round(cap(g[0],g[g.length-1])),
+          /* ligne de jeu gardée au 100 000e de degré, soit environ 1 m : de quoi
+             dessiner le trou plus tard sans alourdir le stockage */
+          ligne:g.map(function(n){ return [+n.lat.toFixed(5), +n.lon.toFixed(5)]; }),
           parcours:t["golf:course:name"]||t["golf:course"]||null};
 }
 function osmGroupes(els){
@@ -1804,7 +1852,7 @@ function osmRendu(out){
 function osmImporte(nom){
   var ts=(osmTrouve||{})[nom]||[], out=$("osmOut");
   if(!ts.length) return;
-  var pars=[],caps=[],dist={},i,manque=[];
+  var pars=[],caps=[],lignes=[],dist={},i,manque=[];
   var cols={}; ts.forEach(function(t){ Object.keys(t.dists).forEach(function(c){ cols[c]=1; }); });
   var dep=Object.keys(cols); if(!dep.length) dep=["Blanc"];
   dep.forEach(function(c){ dist[c]=[]; });
@@ -1814,10 +1862,11 @@ function osmImporte(nom){
     if(!t&&ts.length===18&&ts.every(function(x){return !x.ref;})) t=ts[i-1];   // pas de ref : on suit l'ordre
     pars.push(t&&t.par?t.par:0);
     caps.push(t?t.cap:null);
+    lignes.push(t?t.ligne:null);
     if(!t) manque.push(i);
     dep.forEach(function(c){ dist[c].push(t?(t.dists[c]||t.geo||0):0); });
   }
-  var co={id:"osm"+Date.now(), name:nom, pars:pars, caps:caps,
+  var co={id:"osm"+Date.now(), name:nom, pars:pars, caps:caps, lignes:lignes,
           tees:dep.map(function(c){ return {name:c, dist:dist[c]}; }),
           src:"Importé d’OpenStreetMap le "+displayRoundDate(localRoundDate())+
               ". Distances taguées quand elles existent, sinon mesurées sur la géométrie — à vérifier contre ta carte de score."};
