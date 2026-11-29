@@ -1282,6 +1282,15 @@ function paintEntry(scroll){
   if(ins!=null) $("eCan").onclick=function(){ draft=null; paintEntry(); };
   if(scroll) e.scrollIntoView({behavior:"smooth",block:"center"});
 }
+/* le vent est un fait de la partie, pas du coup : on reprend le dernier déclaré */
+function ventFromPrev(){
+  var r=R(), i, j, sh;
+  for(i=17;i>=0;i--){
+    sh=r.holes[i].shots;
+    for(j=sh.length-1;j>=0;j--) if(sh[j].type==="long"&&sh[j].vent) return sh[j].vent;
+  }
+  return null;
+}
 /* position de balle déduite du résultat du coup précédent */
 function lieFromPrev(num,ins){
   if(num===1) return "Départ";
@@ -1292,7 +1301,8 @@ function lieFromPrev(num,ins){
 function formLong(ins,num,autoTee){
   var tee1=(num===1);   // départ : position de balle imposée, pas de choix à faire
   var base = (num===1 && dist(cur)) ? dist(cur) : 100;   // point de départ des boutons − et +, pas une valeur inscrite
-  var st={lie:lieFromPrev(num,ins), dist:null, intent:null, vent:null,
+  var ventRepris=ventFromPrev();
+  var st={lie:lieFromPrev(num,ins), dist:null, intent:null, vent:ventRepris,
           club:(num===1 && par(cur)>3) ? "Dr" : null};
   var e=$("entry");
   function sync(){ var el=$("dv"); if(!el) return; var v=parseInt(el.value,10); st.dist=(v>0)?v:null; }
@@ -1311,6 +1321,8 @@ function formLong(ins,num,autoTee){
       '<div id="intBox" class="'+(needIntent()?"":"hidden")+'" style="margin-bottom:14px">'+
         '<p class="label">Intention</p><div class="rowscroll" id="cint" style="margin-bottom:4px"></div></div>'+
       '<div class="critrow sh"><span class="k">Vent</span><div class="rowscroll" id="cvent"></div></div>'+
+      ((ventRepris&&st.vent===ventRepris)?'<p class="muted" style="margin:-6px 0 10px;font-size:.78em">'+
+        'Repris du coup précédent — touche une autre case s’il a tourné.</p>':'')+
       (num===1&&dist(cur)?'<div class="chips" id="quick" style="margin-bottom:10px"></div>':'')+
       '<button class="btn primary" id="ok" style="margin-top:8px">'+(tee1?'Enregistrer le départ':'Enregistrer le coup')+'</button>'+
       (tee1?'<button class="btn small" id="pen" style="margin-top:10px">Ajouter une pénalité (+1)</button>':'')+
@@ -1339,7 +1351,7 @@ function formLong(ins,num,autoTee){
     if(vw) WINDS.forEach(function(x){
       var b=document.createElement("button");
       b.className="chip"+(st.vent===x?" sel":""); b.textContent=x;
-      b.onclick=function(){ sync(); st.vent=(st.vent===x?null:x); render(); }; vw.appendChild(b);
+      b.onclick=function(){ sync(); st.vent=(st.vent===x?null:x); ventRepris=null; render(); }; vw.appendChild(b);
     });
     var iw=$("cint");
     INTENTS.forEach(function(x){
