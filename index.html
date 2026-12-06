@@ -636,6 +636,13 @@ function newRound(courseId, teeName, date){
           saisie:(S&&S.round&&S.round.saisie)||"detaille",
           date:date||localRoundDate(), holes:h};
 }
+/* trois niveaux de saisie, comme Strokesgain : basic (coups longs et putts simples),
+   basicputt (coups longs simples, putt détaillé), detaille (tout). L'ancienne valeur
+   « basique » correspond à basicputt. */
+function saisieNiveau(){
+  var v=(S&&S.round&&S.round.saisie)||"detaille";
+  return v==="basique"?"basicputt":v;
+}
 function freshState(){
   var c=defaultCourses();
   return {courses:c, prefTee:"Blanc", bag:DEFBAG.slice(), round:newRound("tj","Blanc")};
@@ -1069,8 +1076,9 @@ function paintParcours(){
         '<button class="btn small" id="paste" style="margin-top:10px">Coller une carte de score</button></div>'+
         '<div class="card"><p class="label">Type de tour</p><div class="rowscroll" id="rType" style="margin-bottom:0"></div></div>'+
         '<div class="card"><p class="label">Saisie des coups</p><div class="rowscroll" id="rSaisie" style="margin-bottom:0"></div>'+
-        '<p class="muted" style="margin-top:8px">Basique : distance et position de balle seulement, sans vent ni intention. '+
-        'Détaillée : tous les champs. Le putting garde son détail dans les deux cas.</p></div>'+
+        '<p class="muted" style="margin-top:8px">Basic : distance et position de balle, et putts rentré ou raté seulement. '+
+        'Basic + putting détaillé : coups longs simples, putt avec cassure, taille et pente. '+
+        'Détaillée : tous les champs, vent et intention compris.</p></div>'+
         '<div class="card"><p class="label">Conditions du green</p>'+
         '<p class="label" style="margin-bottom:6px">Vitesse (stimp)</p>'+
         '<input class="txt" id="gStimp" type="number" inputmode="decimal" step="0.5" placeholder="ex. 9,5" '+
@@ -1200,9 +1208,9 @@ function paintParcours(){
   };
 
   var rs=$("rSaisie");
-  if(rs) [["basique","Basique"],["detaille","Détaillée"]].forEach(function(x){
+  if(rs) [["basic","Basic"],["basicputt","Basic + putting détaillé"],["detaille","Détaillée"]].forEach(function(x){
     var b=document.createElement("button");
-    b.className="chip"+((S.round.saisie||"detaille")===x[0]?" sel":""); b.textContent=x[1];
+    b.className="chip"+(saisieNiveau()===x[0]?" sel":""); b.textContent=x[1];
     b.onclick=function(){ S.round.saisie=x[0]; save(); paintParcours(); };
     rs.appendChild(b);
   });
@@ -1401,7 +1409,7 @@ function formLong(ins,num,autoTee){
   /* priorité au choix déjà fait sur ce trou ; sinon le vent relevé et l'axe du trou */
   var calc=ventRelatif(holeCap(cur)), calcule=false;
   /* saisie basique : distance et lie seulement, sans vent, travers ni intention */
-  var basique=(S.round.saisie==="basique");
+  var basique=(saisieNiveau()!=="detaille");
   var ventRepris=ventFromPrev(ins), latRepris=ventFromPrev(ins,"ventLat");
   if(!ventRepris&&!latRepris&&calc){ ventRepris=calc.vent; latRepris=calc.lat; calcule=true; }
   var distAuto=null;
@@ -1595,7 +1603,7 @@ function formPutt(ins,prefill){
       var b=document.createElement("button");
       b.className=d[0]==="IN"?"gr m":"m";
       b.innerHTML=d[0]==="IN"?"RENTRÉ":padFace(d[0],d[1]);
-      b.onclick=function(){ st.res=d[0]; if(d[0]==="IN"){ st.rest=0; renderOpt(); } else renderRest(); };
+      b.onclick=function(){ st.res=d[0]; if(d[0]==="IN"){ st.rest=0; renderEnd(); } else renderRest(); };
       p.appendChild(b);
     });
     $("back").onclick=renderDist;
@@ -1612,7 +1620,7 @@ function formPutt(ins,prefill){
       function(v){ st.rest=v; renderRest(); }, 0.5);
     $("mm").onclick=function(){ st.rest=Math.max(0.1,Math.round((st.rest-0.25)*4)/4); renderRest(); };
     $("pp").onclick=function(){ st.rest=Math.round((st.rest+0.25)*4)/4; renderRest(); };
-    $("next").onclick=renderOpt; $("back").onclick=renderRes;
+    $("next").onclick=renderEnd; $("back").onclick=renderRes;
   }
   /* tap in : on enregistre le putt manqué ET le petit putt rentré derrière, d'un seul geste */
   function tapIn(){
@@ -1627,6 +1635,22 @@ function formPutt(ins,prefill){
       h.shots.splice(at,2); save(); paintHole();
     });
     paintHole(); askValidate();
+  }
+  /* niveau Basic : pas de détail du putt, on enregistre tout de suite (tap in possible si raté) */
+  function renderEnd(){
+    if(saisieNiveau()!=="basic"){ renderOpt(); return; }
+    var rentre=st.res==="IN";
+    e.innerHTML='<p class="label">'+(rentre?"Putt rentré de "+fmt(st.dist)+" m":"Putt de "+fmt(st.dist)+" m — arrêt à "+fmt(st.rest)+" m")+'</p>'+
+      (rentre
+        ? '<button class="btn primary" id="ok" style="margin-top:10px">Enregistrer le putt</button>'
+        : '<div class="grid g2" style="margin-top:10px"><button class="btn primary" id="ok">Enregistrer</button>'+
+          '<button class="btn" id="okTap">+ tap in</button></div>')+
+      '<button class="btn ghost" id="back">Revenir</button>';
+    $("ok").onclick=function(){
+      addShot({type:"putt",dist:st.dist,res:st.res,rest:rentre?0:st.rest,brk:null,amt:null,slope:null,read:null,exec:[]},ins);
+    };
+    if($("okTap")) $("okTap").onclick=tapIn;
+    $("back").onclick=function(){ if(rentre) renderRes(); else renderRest(); };
   }
   function renderOpt(){
     e.innerHTML='<p class="label">'+(st.res==="IN"?"Putt rentré de "+fmt(st.dist)+" m":"Détail du putt — facultatif")+'</p>'+
