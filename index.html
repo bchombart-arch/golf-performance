@@ -108,7 +108,7 @@
     border:2px solid var(--line);border-radius:14px;background:#f6faf7;padding:6px}
   .holefig svg{height:100%;width:100%}
   html.xl .holefig{height:150px}
-  .holebg{position:absolute;inset:0;z-index:0;opacity:.14;pointer-events:none;display:flex;justify-content:center}
+  .holebg{position:absolute;inset:0;z-index:0;opacity:.32;pointer-events:none;display:flex;justify-content:center}
   .holebg svg{height:100%;width:100%}
   #entry>*:not(.holebg){position:relative;z-index:1}
   .ventbox{display:flex;gap:12px;align-items:center;margin:4px 0 10px;cursor:pointer;
@@ -633,6 +633,7 @@ function displayRoundDate(date){return date?date.split("-").reverse().join("/"):
 function newRound(courseId, teeName, date){
   var h=[],i; for(i=1;i<=18;i++) h.push({n:i,shots:[],done:false});
   return {courseId:courseId, tee:teeName, type:(S&&S.round&&S.round.type)||"Partie amicale",
+          saisie:(S&&S.round&&S.round.saisie)||"detaille",
           date:date||localRoundDate(), holes:h};
 }
 function freshState(){
@@ -1067,6 +1068,9 @@ function paintParcours(){
         (c.src?'<p class="muted" style="margin-top:10px">'+c.src+'</p>':'')+
         '<button class="btn small" id="paste" style="margin-top:10px">Coller une carte de score</button></div>'+
         '<div class="card"><p class="label">Type de tour</p><div class="rowscroll" id="rType" style="margin-bottom:0"></div></div>'+
+        '<div class="card"><p class="label">Saisie des coups</p><div class="rowscroll" id="rSaisie" style="margin-bottom:0"></div>'+
+        '<p class="muted" style="margin-top:8px">Basique : distance et position de balle seulement, sans vent ni intention. '+
+        'Détaillée : tous les champs. Le putting garde son détail dans les deux cas.</p></div>'+
         '<div class="card"><p class="label">Conditions du green</p>'+
         '<p class="label" style="margin-bottom:6px">Vitesse (stimp)</p>'+
         '<input class="txt" id="gStimp" type="number" inputmode="decimal" step="0.5" placeholder="ex. 9,5" '+
@@ -1195,6 +1199,13 @@ function paintParcours(){
       });
   };
 
+  var rs=$("rSaisie");
+  if(rs) [["basique","Basique"],["detaille","Détaillée"]].forEach(function(x){
+    var b=document.createElement("button");
+    b.className="chip"+((S.round.saisie||"detaille")===x[0]?" sel":""); b.textContent=x[1];
+    b.onclick=function(){ S.round.saisie=x[0]; save(); paintParcours(); };
+    rs.appendChild(b);
+  });
   var rt=$("rType");
   RTYPES.forEach(function(x){
     var b=document.createElement("button");
@@ -1389,6 +1400,8 @@ function formLong(ins,num,autoTee){
   var base = (num===1 && dist(cur)) ? dist(cur) : 100;   // point de départ des boutons − et +, pas une valeur inscrite
   /* priorité au choix déjà fait sur ce trou ; sinon le vent relevé et l'axe du trou */
   var calc=ventRelatif(holeCap(cur)), calcule=false;
+  /* saisie basique : distance et lie seulement, sans vent, travers ni intention */
+  var basique=(S.round.saisie==="basique");
   var ventRepris=ventFromPrev(ins), latRepris=ventFromPrev(ins,"ventLat");
   if(!ventRepris&&!latRepris&&calc){ ventRepris=calc.vent; latRepris=calc.lat; calcule=true; }
   var distAuto=null;
@@ -1411,7 +1424,7 @@ function formLong(ins,num,autoTee){
   function render(){
     e.innerHTML=holeBloc()+
       (tee1?'':'<p class="label">1 · Position de balle</p><div class="rowscroll" id="lies"></div>')+
-      '<p class="label">'+(tee1?'1':'2')+' · Club'+(tee1?' au départ':'')+(st.club?' — '+st.club:'')+'</p><div class="rowscroll" id="clubs"></div>'+
+      (basique&&!tee1?'':'<p class="label">'+(tee1?'1':'2')+' · Club'+(tee1?' au départ':'')+(st.club?' — '+st.club:'')+'</p><div class="rowscroll" id="clubs"></div>')+
       '<p class="label">'+(tee1?'2 · Longueur du trou':'3 · Distance au drapeau')+'</p>'+
       '<div class="stepper"><button id="mm">−</button>'+
         '<input class="bigin" id="dv" type="number" inputmode="numeric" step="1" min="1" placeholder="—" value="'+(st.dist||"")+'">'+
@@ -1419,9 +1432,9 @@ function formLong(ins,num,autoTee){
       '<div class="bigu">'+((distAuto!=null&&st.dist===distAuto)
         ?'GPS · centre du green — télémètre pour viser le drapeau'
         :'valeur du télémètre (m)')+'</div>'+
-      '<div id="intBox" class="'+(needIntent()?"":"hidden")+'" style="margin-bottom:14px">'+
-        '<p class="label">Intention</p><div class="rowscroll" id="cint" style="margin-bottom:4px"></div></div>'+
-      boussole()+
+      (basique?'':'<div id="intBox" class="'+(needIntent()?"":"hidden")+'" style="margin-bottom:14px">'+
+        '<p class="label">Intention</p><div class="rowscroll" id="cint" style="margin-bottom:4px"></div></div>')+
+      (basique?'':boussole()+
       '<div class="critrow sh"><span class="k">Vent</span><div class="rowscroll" id="cvent"></div></div>'+
       '<div class="critrow sh"><span class="k">Travers</span><div class="rowscroll" id="cvlat"></div></div>'+
       ((calcule||(ventRepris&&st.vent===ventRepris)||(latRepris&&st.ventLat===latRepris))
@@ -1430,7 +1443,7 @@ function formLong(ins,num,autoTee){
            ?'Calculé d’après le vent relevé ('+((S.round.meteo&&S.round.meteo.kmh)||0)+' km/h) et l’axe du trou — corrige si ça ne colle pas.'
            :'Repris du coup précédent de ce trou — touche une autre case s’il a tourné.')+'</p>'
         :'<p class="muted" style="margin:-6px 0 10px;font-size:.78em">'+
-         'Travers : G→D pousse la balle à droite, D→G à gauche.</p>')+
+         'Travers : G→D pousse la balle à droite, D→G à gauche.</p>'))+
       (num===1&&dist(cur)?'<div class="chips" id="quick" style="margin-bottom:10px"></div>':'')+
       '<button class="btn primary" id="ok" style="margin-top:8px">'+(tee1?'Enregistrer le départ':'Enregistrer le coup')+'</button>'+
       (tee1?'<button class="btn small" id="pen" style="margin-top:10px">Ajouter une pénalité (+1)</button>':'')+
@@ -1443,7 +1456,7 @@ function formLong(ins,num,autoTee){
     });
     if($("pen")) $("pen").onclick=function(){ addShot({type:"penalty"},ins); };
     var cw=$("clubs");
-    (S.bag||DEFBAG).forEach(function(cl){
+    if(cw) (S.bag||DEFBAG).forEach(function(cl){
       var b=document.createElement("button");
       b.className="chip"+(st.club===cl?" sel":""); b.textContent=cl;
       b.onclick=function(){ sync(); st.club=(st.club===cl?null:cl); render(); }; cw.appendChild(b);
@@ -1485,7 +1498,7 @@ function formLong(ins,num,autoTee){
       b.onclick=function(){ sync(); st.ventLat=(st.ventLat===x?null:x); latRepris=null; calcule=false; render(); }; lw.appendChild(b);
     });
     var iw=$("cint");
-    INTENTS.forEach(function(x){
+    if(iw) INTENTS.forEach(function(x){
       var b=document.createElement("button");
       b.className="chip"+(st.intent===x?" sel":""); b.textContent=x;
       b.onclick=function(){ sync(); st.intent=(st.intent===x?null:x); render(); }; iw.appendChild(b);
@@ -1764,14 +1777,10 @@ function ventRelatif(capTrou){
    dans le dos. Le N indique le nord réel pour se repérer sur le terrain. */
 function boussole(){
   var m=S.round&&S.round.meteo;
-  if(!m) return '<div class="ventbox" id="vbox" role="button" tabindex="0">'+
-    '<div><b>Vent non relevé</b><span class="muted" id="vboxMsg">La boussole et le pré-remplissage '+
-    'contre / travers s’affichent une fois le vent connu.</span>'+
-    '<span class="muted"><u>Touche ici pour relever le vent</u></span></div></div>';
   var cap=holeCap(cur);
-  var th = cap!=null ? (((m.deg+180)-cap)%360+360)%360 : ((m.deg+180)%360);
   var nord = cap!=null ? ((-cap)%360+360)%360 : 0;
-  var faible=m.kmh<8;
+  /* sans relevé, la boussole reste affichée mais vide : pas de flèche de vent */
+  var faible=!m||m.kmh<8;
   var coul=faible?"var(--none)":"var(--blue)";
   var r=38, c=46;
   var svg='<svg viewBox="0 0 92 92" width="92" height="92" aria-hidden="true" focusable="false">'+
@@ -1785,27 +1794,31 @@ function boussole(){
     '<g transform="rotate('+nord.toFixed(1)+' 46 46)">'+
       '<text x="46" y="7" text-anchor="middle" font-size="11" font-weight="800" fill="var(--ink2)">N</text></g>';
   if(!faible){
+    var th=(((m.deg+180)-(cap!=null?cap:0))%360+360)%360;
     svg+='<g transform="rotate('+th.toFixed(1)+' 46 46)">'+
       '<path d="M46 62 L46 34" stroke="'+coul+'" stroke-width="5" stroke-linecap="round"/>'+
       '<path d="M46 26 l7 12 l-14 0 Z" fill="'+coul+'"/></g>';
   }
   svg+='</svg>';
-  var dit;
-  if(faible) dit="Vent négligeable";
-  else if(cap==null) dit="Axe du trou inconnu";
-  else {
-    var v=ventRelatif(cap);
-    dit=(v.vent==="Nul"?"":v.vent)+(v.vent!=="Nul"&&v.lat!=="Nul"?", ":"")+
-        (v.lat==="G→D"?"pousse à droite":v.lat==="D→G"?"pousse à gauche":"")||"Vent de côté nul";
+  /* toute la boussole est le bouton : le clic relance le relevé, sans lien à part */
+  var titre="Vent non relevé", dit="", msg="Touche la boussole pour relever le vent";
+  if(m){
+    var age=Math.round((Date.now()-m.t)/60000);
+    titre=rose(m.deg)+' · '+m.kmh+' km/h';
+    if(faible) dit="Vent négligeable";
+    else if(cap==null) dit="Axe du trou inconnu";
+    else {
+      var v=ventRelatif(cap);
+      dit=((v.vent==="Nul"?"":v.vent)+(v.vent!=="Nul"&&v.lat!=="Nul"?", ":"")+
+          (v.lat==="G→D"?"pousse à droite":v.lat==="D→G"?"pousse à gauche":""))||"Vent de côté nul";
+    }
+    msg=(cap!=null?"flèche = où va le vent":"parcours sans axe : importe-le d’OpenStreetMap")+
+        ' · relevé il y a '+(age<1?"moins d’une minute":age+" min")+' · touche pour relever';
   }
-  var age=Math.round((Date.now()-m.t)/60000);
-  return '<div class="ventbox" id="vbox" role="button" tabindex="0">'+svg+
-    '<div><b>'+rose(m.deg)+' · '+m.kmh+' km/h</b>'+
-    '<span class="muted">'+dit+'</span>'+
-    '<span class="muted" id="vboxMsg">'+(cap!=null?"flèche = où va le vent"
-                                      :"parcours sans axe : importe-le d’OpenStreetMap")+
-    ' · relevé il y a '+(age<1?"moins d’une minute":age+" min")+
-    '<br><u>touche pour relever à nouveau</u></span></div></div>';
+  return '<div class="ventbox" id="vbox" role="button" tabindex="0" aria-label="Relever le vent">'+svg+
+    '<div><b>'+titre+'</b>'+
+    (dit?'<span class="muted">'+dit+'</span>':'')+
+    '<span class="muted" id="vboxMsg">'+msg+'</span></div></div>';
 }
 /* Distance de la balle au CENTRE DU GREEN, pas au drapeau : le dernier nœud de
    la ligne OSM est le milieu du green, et le drapeau bouge chaque jour. Sur les
@@ -1850,15 +1863,32 @@ function holeSVG(i,balle){
   ajoute("bunker","#e6d9a8",.95);
   ajoute("green","#4e9e5a",.85);
   var bp=null;
-  if(balle){ var pb=gpsPourCoup(); if(pb&&pb.ac<=15) bp=proj([pb.la,pb.lo]); if(bp) tous.push(bp); }
+  if(balle){ var pb=gpsPourCoup(); if(pb&&pb.ac<=15) bp=proj([pb.la,pb.lo]); }
+  if(!tous.length) return "";
+  /* une balle loin du trou (GPS hors parcours, ou mauvais trou) écrase le dessin
+     et réduit le trou à un point : on ne la dessine que si elle est proche */
+  if(bp){
+    var tx=tous.map(function(p){return p[0];}), ty=tous.map(function(p){return p[1];});
+    var mx=(Math.min.apply(null,tx)+Math.max.apply(null,tx))/2, my=(Math.min.apply(null,ty)+Math.max.apply(null,ty))/2;
+    var lim=Math.max(Math.max.apply(null,tx)-Math.min.apply(null,tx),Math.max.apply(null,ty)-Math.min.apply(null,ty))*0.75+30;
+    if(Math.abs(bp[0]-mx)>lim||Math.abs(bp[1]-my)>lim) bp=null;
+  }
+  if(bp) tous.push(bp);
   if(!tous.length) return "";
   var xs=tous.map(function(p){return p[0];}), ys=tous.map(function(p){return p[1];});
   var x0=Math.min.apply(null,xs), x1=Math.max.apply(null,xs);
   var y0=Math.min.apply(null,ys), y1=Math.max.apply(null,ys);
   var m=14, w=(x1-x0)+2*m, h=(y1-y0)+2*m;
+  /* trait et repères dimensionnés pour rester lisibles dans le cadre, même sans surface */
+  var u=Math.max(w,h);
   parts.push('<polyline points="'+axe.map(function(p){return p[0].toFixed(1)+","+p[1].toFixed(1);}).join(" ")+
-    '" fill="none" stroke="#2f6b3a" stroke-width="'+(Math.max(w,h)/160)+'" stroke-dasharray="'+
-    (Math.max(w,h)/40)+' '+(Math.max(w,h)/55)+'" opacity=".7"/>');
+    '" fill="none" stroke="#2f6b3a" stroke-width="'+(u/70)+'" stroke-dasharray="'+
+    (u/22)+' '+(u/30)+'" opacity=".95"/>');
+  var dep=axe[0], arr=axe[axe.length-1];
+  parts.push('<circle cx="'+dep[0].toFixed(1)+'" cy="'+dep[1].toFixed(1)+'" r="'+(u/36)+
+    '" fill="#fff" stroke="#101418" stroke-width="'+(u/110)+'"/>');
+  parts.push('<circle cx="'+arr[0].toFixed(1)+'" cy="'+arr[1].toFixed(1)+'" r="'+(u/30)+
+    '" fill="#4e9e5a" stroke="#fff" stroke-width="'+(u/120)+'"/>');
   if(bp) parts.push('<circle cx="'+bp[0].toFixed(1)+'" cy="'+bp[1].toFixed(1)+'" r="'+
     (Math.max(w,h)/55)+'" fill="#fff" stroke="#b91c1c" stroke-width="'+(Math.max(w,h)/190)+'"/>');
   return '<svg viewBox="'+(x0-m).toFixed(1)+' '+(y0-m).toFixed(1)+' '+w.toFixed(1)+' '+h.toFixed(1)+
